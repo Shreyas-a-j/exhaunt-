@@ -5,7 +5,7 @@ import numpy as np
 from run_pipeline import run
 
 
-def test_cli_run_writes_the_dashboard_contract(tmp_path):
+def test_cli_run_writes_the_dashboard_contract(tmp_path, stub_loader):
     out = tmp_path / "results"
 
     run(["KIC 11904151", "KIC 6922244"], mission="kepler", out=out,

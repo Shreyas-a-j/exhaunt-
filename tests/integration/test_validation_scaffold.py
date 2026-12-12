@@ -1,9 +1,10 @@
 import numpy as np
 
-from starforge.data.loader import load_star
 from starforge.validate.inject import inject_transit
 from starforge.validate.metrics import clopper_pearson, is_recovered
 from starforge.validate.null import invert_flux
+
+from ._fixtures import make_fixture_lc
 
 
 def test_is_recovered_accepts_harmonics_and_rejects_unrelated_periods():
@@ -20,11 +21,11 @@ def test_clopper_pearson_has_a_positive_upper_bound_at_zero_successes():
 
 
 def test_inject_and_invert_return_new_curves():
-    lc = load_star("KIC 11904151", "kepler", offline=True, max_points=600)
+    lc = make_fixture_lc("KIC 11904151", "kepler", max_points=600)
     injected = inject_transit(lc, 5.0, 1.2, 0.003, 0.12)
     assert injected is not lc
-    assert np.allclose(lc.flux, load_star("KIC 11904151", "kepler", offline=True,
-                                         max_points=600).flux)
+    assert np.allclose(lc.flux, make_fixture_lc("KIC 11904151", "kepler",
+                                                max_points=600).flux)
     assert injected.flux.min() < lc.flux.min()
 
     inverted = invert_flux(lc)

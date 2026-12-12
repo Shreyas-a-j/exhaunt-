@@ -54,13 +54,17 @@ def test_stage_codes_degrade_to_all_used_without_masks():
     assert list(_stage_codes(lc, clean)) == [STAGE_USED] * 3
 
 
-def test_pipeline_writes_the_level_strip(tmp_path):
+def test_pipeline_writes_the_level_strip(tmp_path, stub_loader):
     run(["KIC 11904151"], mission="kepler", out=tmp_path, offline=True,
         verbose=False)
     data = np.load(tmp_path / "stars" / "kic_11904151.npz")
     for key in ("time", "flux_raw", "flux_flat", "trend", "flux_err",
                 "periods", "power") + LEVEL_KEYS:
         assert key in data.files, f"missing {key}"
-    assert data["time_in"].size == data["stage"].size
-    # the scaffold loader stashes no masks, so nothing is marked yet
-    assert np.all(data["stage"] == STAGE_USED)
+    stage = data["stage"].astype(int)
+    assert data["time_in"].size == stage.size
+    # The invariant holds with or without the real loader/cleaner: every input
+    # point is used, dropped as quality/NaN, or clipped as a positive outlier.
+    assert int(np.sum(stage == STAGE_USED)) == data["time"].size
+    assert int(np.sum(stage == STAGE_QUALITY)) == int(data["n_quality"]) + int(data["n_nan"])
+    assert int(np.sum(stage == STAGE_OUTLIER)) == int(data["n_clipped"])

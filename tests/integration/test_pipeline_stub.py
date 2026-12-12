@@ -2,13 +2,14 @@ import numpy as np
 import pytest
 
 from starforge.contracts import Config
-from starforge.data.loader import load_star
 from starforge.pipeline import process_star
+
+from ._fixtures import make_fixture_lc
 
 
 @pytest.fixture(scope="module")
 def result():
-    lc = load_star("KIC 11904151", "kepler", offline=True)
+    lc = make_fixture_lc("KIC 11904151", "kepler")
     return process_star(lc, Config())
 
 
