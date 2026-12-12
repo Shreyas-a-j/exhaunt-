@@ -1,0 +1,115 @@
+"""Offline tests for the lightkurve loader and its cache."""
+import numpy as np
+import pytest
+
+from starforge.data import loader
+
+
+def _payload(time, flux, flux_err, quality=None, author="default"):
+    time = np.asarray(time, dtype=float)
+    return {
+        "time": time,
+        "flux": np.asarray(flux, dtype=float),
+        "flux_err": np.asarray(flux_err, dtype=float),
+        "quality": np.asarray(quality, dtype=float)
+        if quality is not None else np.zeros(time.size),
+        "star_id": "KIC 1",
+        "mission": "kepler",
+        "author": author,
+        "product": "PDCSAP_FLUX",
+        "cadence_days": 0.0204,
+        "download_date": "2026-01-01",
+    }
+
+
+# time 6 is NaN-flux, time 2 is quality-flagged
+FAKE = _payload(
+    time=[5, 1, 3, 2, 4, 6],
+    flux=[50, 10, 30, 20, 40, np.nan],
+    flux_err=[1, 1, 1, 1, 1, 1],
+    quality=[0, 0, 0, 1, 0, 0],
+)
+
+
+@pytest.fixture
+def fake_download(monkeypatch):
+    monkeypatch.setattr(loader, "_download", lambda *args, **kwargs: FAKE)
+
+
+def test_download_writes_cache_then_offline_reads_it(tmp_path, monkeypatch, fake_download,
+                                                     capsys):
+    lc = loader.load_star("KIC 1", "kepler", cache_dir=tmp_path)
+    cache = tmp_path / "kic_1_kepler_default.npz"
+    assert cache.exists()
+    assert lc.meta["cached"] is False
+    printed = capsys.readouterr().out
+    assert "[download] KIC 1 (kepler)" in printed and "row" in printed
+
+    def no_network(*args, **kwargs):
+        raise AssertionError("offline load must not call _download")
+
+    monkeypatch.setattr(loader, "_download", no_network)
+    again = loader.load_star("KIC 1", "kepler", cache_dir=tmp_path, offline=True)
+    assert again.meta["cached"] is True
+    np.testing.assert_allclose(again.time, lc.time)
+    np.testing.assert_allclose(again.flux, lc.flux)
+    np.testing.assert_allclose(again.flux_err, lc.flux_err)
+
+
+def test_drops_flagged_and_nan_rows_and_counts_them(tmp_path, fake_download):
+    lc = loader.load_star("KIC 1", "kepler", cache_dir=tmp_path)
+    assert lc.meta["n_removed"] == {"quality": 1, "nan": 1}
+    assert lc.time.size == 4
+    # sorted ascending, NaN time rows last and dropped
+    assert np.all(np.diff(lc.time) > 0)
+    assert np.all(np.isfinite(lc.flux)) and np.all(np.isfinite(lc.flux_err))
+
+
+def test_median_normalisation_and_equal_error_scaling(tmp_path, fake_download):
+    lc = loader.load_star("KIC 1", "kepler", cache_dir=tmp_path)
+    assert float(np.median(lc.flux)) == pytest.approx(1.0)
+    # flux_err was scaled by the same median as flux
+    np.testing.assert_allclose(lc.flux_err, np.full(lc.flux.size, 1.0 / 35.0))
+
+
+def test_input_arrays_and_keep_mask_come_from_meta(tmp_path, fake_download):
+    lc = loader.load_star("KIC 1", "kepler", cache_dir=tmp_path)
+    input_time = lc.meta["input_time"]
+    input_flux = lc.meta["input_flux"]
+    keep = lc.meta["keep_quality_nan"]
+    assert input_time.size == input_flux.size == keep.size == 6
+    assert np.all(np.diff(input_time) >= 0)
+    assert list(keep) == [True, False, True, True, True, False]
+    np.testing.assert_allclose(input_flux[keep], lc.flux)
+    assert np.isnan(input_flux[-1])
+    assert input_flux[1] == pytest.approx(20.0 / 35.0)
+
+
+def test_max_points_keeps_the_first_rows_and_matching_input_window(tmp_path, fake_download):
+    lc = loader.load_star("KIC 1", "kepler", cache_dir=tmp_path, max_points=2)
+    np.testing.assert_allclose(lc.time, [1.0, 3.0])
+    np.testing.assert_allclose(lc.meta["input_time"], [1.0, 2.0, 3.0])
+    assert list(lc.meta["keep_quality_nan"]) == [True, False, True]
+
+
+def test_offline_without_cache_explains_what_to_do(tmp_path):
+    with pytest.raises(FileNotFoundError, match="offline=True"):
+        loader.load_star("KIC 1", "kepler", cache_dir=tmp_path, offline=True)
+
+
+def test_cache_name_contains_slug_mission_and_author(tmp_path, fake_download):
+    loader.load_star("KIC 1", "k2", cache_dir=tmp_path, author="EVEREST")
+    assert (tmp_path / "kic_1_k2_everest.npz").exists()
+
+
+def test_unknown_mission_is_rejected(tmp_path):
+    with pytest.raises(ValueError, match="unknown mission"):
+        loader.load_star("KIC 1", "jwst", cache_dir=tmp_path)
+
+
+@pytest.mark.network
+def test_real_download_is_sorted_and_normalised(tmp_path):
+    lc = loader.load_star("KIC 11904151", "kepler", cache_dir=tmp_path)
+    assert lc.time.size > 1000
+    assert np.all(np.diff(lc.time) > 0)
+    assert np.isfinite(np.median(lc.flux))
