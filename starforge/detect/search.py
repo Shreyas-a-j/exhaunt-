@@ -32,12 +32,12 @@ from ..contracts import Candidate, SearchResult
 
 # Fixed transit-duration grid (days). Kepler long cadence; covers 1 h to 10 h.
 _DURATIONS = np.geomspace(0.04, 0.40, 7)
-BLS_IMPLEMENTATION = "astropy_bls_phase_resolved_v2_depth_snr"
+BLS_IMPLEMENTATION = "astropy_bls_phase_resolved_v2_residual_snr"
 
 
 def statistic_name(detector):
     """Name of the scalar calibrated against a detector-matched null search."""
-    return "bls_depth_snr" if detector == "bls" else "tls_sde"
+    return "bls_residual_scaled_depth_snr" if detector == "bls" else "tls_sde"
 
 
 def detection_statistic(candidate):
@@ -221,7 +221,14 @@ def _bls_pass(time, flux, flux_err, period_min, period_max):
         raise RuntimeError("astropy.timeseries.BoxLeastSquares is not importable")
 
     periods = _bls_period_grid(time, period_min, period_max)
-    bls = bls_cls(time, flux, dy=flux_err)
+    # Quoted photon errors omit residual stellar variability. A robust common
+    # scale preserves their relative weights, never shrinks quoted errors, and
+    # is insensitive to sparse transit dips. Correlation is still handled by
+    # empirical null calibration, not a Gaussian interpretation of this SNR.
+    residual = (np.asarray(flux) - np.median(flux)) / np.asarray(flux_err)
+    scatter = 1.4826 * np.median(np.abs(residual - np.median(residual)))
+    noise_scale = max(1., float(scatter))
+    bls = bls_cls(time, flux, dy=np.asarray(flux_err)*noise_scale)
     # astropy 8 optimises the duration per period and returns per-period arrays
     # (period, duration, depth, depth_err, transit_time).
     result = bls.power(periods, _DURATIONS, objective="snr")
@@ -248,6 +255,7 @@ def _bls_pass(time, flux, flux_err, period_min, period_max):
         "duration": best_duration,
         "depth": depth,
         "snr": snr,
+        "noise_scale": noise_scale,
         "sde": _sde_like(power),
         "detector": "bls",
     }
@@ -352,6 +360,8 @@ def search_candidates(clean, detector="auto", n_max=3, period_min=0.5,
                                  statistic=statistic, statistic_name=statistic_name(active),
                                  period=float(fields["period"]), n_points=int(time.size),
                                  seconds=elapsed, detector=active))
+        if active == 'bls':
+            pass_records[-1]['noise_scale'] = float(fields.get('noise_scale', 1.))
         if pass_index == 0:
             periods_out, power_out = periods, power
         print(f"[detect] {fields['detector']} pass {pass_index}: "
@@ -410,6 +420,7 @@ def search_candidates(clean, detector="auto", n_max=3, period_min=0.5,
         result.meta["bls"] = dict(implementation=BLS_IMPLEMENTATION, grid="duration-resolved geometric v1", period_count=len(periods_out),
                                    duration_days=_DURATIONS.tolist(), objective="snr",
                                    calibration_statistic=statistic_name(active),
+                                   noise_scale="max(1, 1.4826*MAD((flux_flat-median(flux_flat))/quoted_error)); refit each masked pass",
                                    nearest_period_drift_bound_days=float(np.min(_DURATIONS)) / 4.)
     if active == "tls_gp" and baseline is not None:
         result.meta["gp"] = dict(baseline="rotation", fit_method="gradient", n_starts=1,

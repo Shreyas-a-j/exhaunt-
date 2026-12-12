@@ -99,3 +99,12 @@ A must rank/calibrate using `detection_statistic`, D must record uncensored
 implementation identifier deliberately rejects the former likelihood/SDE nulls.
 No new recovery or superiority claim is made before recalibration and held-out
 validation. TLS/GP fitting and pair science are unchanged.
+
+The initial unscaled-SNR development pilot was stopped and archived, not used as
+a calibration. The quoted photon errors omit residual stellar variability. BLS
+v2 therefore inflates errors by max(1, 1.4826*MAD of median-centred flattened flux
+divided by quoted error), independently in every extraction pass. This preserves
+relative weights and never shrinks photon errors. Sparse transit dips do not
+dominate a MAD estimate. The saved periodogram and Candidate.snr both use these
+scaled errors; the scale is recorded per pass. Empirical conditional nulls still
+account for correlated noise; SNR is not assigned a Gaussian false-alarm rate.
