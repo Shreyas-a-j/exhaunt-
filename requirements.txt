@@ -6,7 +6,7 @@ pyyaml
 astropy
 lightkurve
 wotan
-transitleastsquares==1.32
+transitleastsquares @ git+https://github.com/hippke/tls.git@c064cfbfa72aba070276942394155687e5546188
 celerite2
 batman-package
 numba
