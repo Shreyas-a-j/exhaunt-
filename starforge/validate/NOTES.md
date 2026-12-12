@@ -17,10 +17,14 @@ Do not edit the other owner's file. Keep each entry short:
 
 ## Measured facts
 
-- `python -m pytest tests/validate -q` -> 32 passed (the `network` test is deselected).
-- `python -m pytest -q` -> 123 passed with the upstream loader/cleaner installed.
+- `python -m pytest tests/validate -q` -> 35 passed, 1 deselected (the `network` test).
+- `python -m pytest -q` -> 126 passed, 1 skipped (`streamlit` is not installed for B's
+  dashboard import test), 2 deselected (network tests).
 - `tests/validate/conftest.py` monkeypatches `starforge.data.loader.load_star` to the
   committed fixture, so owner D's tests never need a cache or the network.
+- `run_validation --offline` wraps the null table and injection recovery in
+  `force_offline`, because `injection_recovery`'s frozen signature has no `offline`
+  argument. A test spies on every loader call and asserts `offline=True`.
 - `python -m starforge.validate.run_validation --offline --out <tmp> --n-planets 1
   --n-eb 1 --n-quiet 1 --n-null 2 --n-injection-per-cell 1` wrote `accuracy.json`,
   `null_table.parquet` and `injection_recovery.parquet`; pipeline time was 0.00 s per
