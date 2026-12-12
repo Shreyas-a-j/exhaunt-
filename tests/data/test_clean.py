@@ -89,3 +89,14 @@ def test_depth_preservation_ratio_is_measured():
     for name in ("protected", "unprotected"):
         assert np.isfinite(measured[name])
         assert measured[name] > 0
+
+
+def test_protection_margin_is_explicit_and_configurable():
+    from starforge.contracts import Candidate
+    from starforge.data.clean import _in_transit
+    time=np.array([0., .06, .09, .2])
+    signal=Candidate('A',period=5.,t0=0.,duration=.1)
+    narrow,_=_in_transit(time,[signal],margin=0.)
+    wide,_=_in_transit(time,[signal],margin=.5)
+    assert list(narrow)==[True,False,False,False]
+    assert list(wide)==[True,True,True,False]

@@ -1,45 +1,36 @@
-# Dashboard (owner B)
+# StarForge dashboard
 
 ```bash
 streamlit run dashboard/app.py
 ```
 
-Reads `results/` when it exists; otherwise `fixtures/stub_results/`, with a visible
-STUB banner. It never recomputes science. Folding and binning are display operations.
+The dashboard reads saved results only. It never reruns detection, cleaning,
+calibration or ranking. Empty results use visibly labelled **STUB** display fixtures.
 
-## Files
+- **Leaderboard:** compact primary signal table, star/status filters, row selection
+  and an “Inspect selected signal” action. Full measurements and CSV export are
+  under an expander. Signals with fewer than three observed events have their own
+  unranked section, loaded from `few_event_candidates.json`.
+- **Candidate quick check:** four key measurements with confidence interval, then
+  a larger 2×2 evidence grid: original input, screened raw plus trend, flattened,
+  and folded/binned transit. Quality/NaN drops use grey `x`, flares orange triangles,
+  and missing flux with known times uses labelled axis-baseline markers. Each level
+  reports what changed. Older results retain the three-panel fallback.
+- **Accuracy:** readable metric names, counts, intervals, exact versus harmonic-only
+  recovery and held-out null false alarms when saved. Small samples, unresolved
+  operating points, pooled/conditional controls and threshold reuse are disclosed.
+- **Case study:** an explained verdict, p-value, power and period difference, with
+  charts and a prominent warning when power lacks target-SNR-matched alternatives.
+  Calibration and timing details remain expandable; raw dictionaries are not shown.
 
-| File | Role |
-|---|---|
-| `app.py` | Streamlit pages: leaderboard, candidate quick check, accuracy, case study |
-| `data_access.py` | Pure numpy/stdlib loaders, fold, bin, confidence interval; unit-tested |
-| `plots.py` | Matplotlib figures: raw+trend / cleaned / folded, periodogram, ΔP, controls |
+The sidebar glossary explains period, ppm, folding, SNR, SDE and confidence.
+Native controls retain keyboard focus behavior. Layout uses the current Streamlit
+light/dark theme, a bounded content width and responsive type; plots have white
+scientific backgrounds for legibility in either theme. No web fonts or packages
+are downloaded for presentation.
 
-## Quick check (the acceptance contract)
+Confidence means 1 − empirical false-alarm probability, not planet probability.
+Zero, unavailable, unevaluated, fixture and measured values remain distinct.
 
-Selecting a candidate shows the level strip in one view, each panel captioned with
-what changed:
-
-1. input raw with every dropped point still visible: quality/NaN drops as grey `x`,
-   clipped positive outliers (flares) as orange `x`, plus the removal counts;
-2. screened raw with the fitted trend overlaid;
-3. cleaned/flattened flux (`flux_raw / trend`);
-4. phase-folded transit, binned, with the in-transit window shaded;
-5. first-pass periodogram with the candidate period marked;
-6. the full flag table (including "not evaluated");
-7. confidence = 1 - empirical FAP with the stored 95% interval.
-
-Older star files without `time_in`/`flux_in`/`stage` fall back to the three-panel
-view (raw + trend, cleaned, folded) with an information message, never an error.
-
-Full checklist: `docs/DASHBOARD.md`.
-
-## Adding a page
-
-Keep loaders in `data_access.py` and figures in `plots.py`; `app.py` only arranges them.
-Do not read `data/cache/`, call the pipeline, or re-clean a light curve here.
-
-## Missing files
-
-Every optional panel must show an information message, never a stack trace. The
-leaderboard, quick check, accuracy and case study pages are independent.
+`app.py` arranges the view, `data_access.py` reads artifacts, `plots.py` handles
+allowed display folding/binning, and `style.css` contains presentation-only rules.

@@ -43,7 +43,7 @@ def _clip_positive(time, flux, window_days, clip_sigma):
         keep[free[above]] = False
 
 
-def _in_transit(time, protect):
+def _in_transit(time, protect, margin=0.25):
     """Boolean mask over time and the longest protected duration (days)."""
     mask = np.zeros(time.size, dtype=bool)
     longest = 0.0
@@ -56,7 +56,7 @@ def _in_transit(time, protect):
         if period <= 0 or duration <= 0:
             continue
         phase = ((time - t0 + 0.5 * period) % period) - 0.5 * period
-        mask |= np.abs(phase) < 0.75 * duration
+        mask |= np.abs(phase) < (0.5 + margin) * duration
         longest = max(longest, duration)
     return mask, longest
 
@@ -77,7 +77,10 @@ def clean_lightcurve(lc, window_days=1.0, protect=None, clip_sigma=4.0) -> Clean
     used_time = time[keep]
     used_flux = flux[keep]
 
-    protected, longest = _in_transit(used_time, protect)
+    margin = float(lc.meta.get("protect_margin", 0.25))
+    if not np.isfinite(margin) or margin < 0:
+        raise ValueError("protect_margin must be a finite nonnegative fraction of duration")
+    protected, longest = _in_transit(used_time, protect, margin)
     fit_window = max(window, 3.0 * longest) if longest > 0 else window
     if protected.any() and (~protected).sum() >= 3:
         free = ~protected
@@ -95,6 +98,11 @@ def clean_lightcurve(lc, window_days=1.0, protect=None, clip_sigma=4.0) -> Clean
     }
     meta = dict(lc.meta)
     meta["keep_positive_outliers"] = keep
+    meta["cleaning"] = dict(window_days=window, fit_window_days=fit_window,
+                            clip_sigma=float(clip_sigma), protect_margin=margin,
+                            protection_halfwidth="(0.5 + protect_margin) * duration",
+                            protection_applied=bool(protected.any()),
+                            protection_refits=1 if protected.any() else 0)
     return CleanLC(
         star_id=lc.star_id,
         time=used_time,

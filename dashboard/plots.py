@@ -119,7 +119,7 @@ def three_panel_figure(curve, candidate, max_points=6000):
     return fig
 
 
-def level_strip_figure(curve, candidate, max_points=6000):
+def level_strip_figure(curve, candidate, max_points=6000, layout="strip"):
     """Priority-1 strip: input raw (drops marked) -> screened + trend -> cleaned -> folded.
 
     Each panel is captioned with what changed. Call only when
@@ -136,7 +136,9 @@ def level_strip_figure(curve, candidate, max_points=6000):
     trend = np.asarray(curve.get("trend", np.ones_like(raw)), dtype=float)
     counts = data_access.level_counts(curve)
 
-    fig, axes = plt.subplots(1, 4, figsize=(15.0, 3.8), constrained_layout=True)
+    shape, size = ((2, 2), (12.0, 6.6)) if layout == "grid" else ((1, 4), (15.0, 3.8))
+    fig, axes = plt.subplots(*shape, figsize=size, constrained_layout=True)
+    axes = axes.ravel()
     stride = max(1, int(np.ceil(time_in.size / max_points)))
 
     used = stage == 0

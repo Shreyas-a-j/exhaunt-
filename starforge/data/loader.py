@@ -21,6 +21,25 @@ from ..contracts import LightCurve, slugify
 # mission key -> lightkurve mission name
 _MISSIONS = {"kepler": "Kepler", "k2": "K2", "tess": "TESS"}
 
+_TIME_DEFAULTS = dict(time_format="unknown", time_scale="unknown", time_reference_jd=np.nan,
+                      time_unit="day", time_metadata_source="legacy_cache_unknown")
+
+
+def _time_coordinates(time):
+    """Preserve the actual Astropy time format/scale and its additive JD reference."""
+    values = np.asarray(time.value, float)
+    jd = np.asarray(time.to_value("jd"), float)
+    finite = np.isfinite(values) & np.isfinite(jd)
+    if not finite.any():
+        return dict(_TIME_DEFAULTS)
+    offsets = jd[finite] - values[finite]
+    if not np.allclose(offsets, offsets[0], rtol=0, atol=1e-8):
+        raise ValueError("light curve time values are not an additive day-based coordinate")
+    return dict(time_format=str(time.format), time_scale=str(time.scale),
+                time_reference_jd=float(np.median(offsets)), time_unit="day",
+                time_metadata_source="astropy.Time from downloaded product")
+
+
 _CACHE_KEYS = ("time", "flux", "flux_err", "quality", "star_id", "mission",
                "author", "product", "cadence_days", "download_date")
 
@@ -73,6 +92,7 @@ def _download(star_id, mission, author):
         "cadence_days": cadence,
         "download_date": datetime.now(timezone.utc).date().isoformat(),
         "flux_err_source": error_source,
+        **_time_coordinates(lc.time),
     }
 
 
@@ -110,7 +130,8 @@ def load_star(star_id, mission, cache_dir="data/cache", author=None, offline=Fal
         payload = _download(star_id, mission, author)
         path.parent.mkdir(parents=True, exist_ok=True)
         np.savez_compressed(path, **{key: payload[key] for key in _CACHE_KEYS},
-                            flux_err_source=payload.get("flux_err_source", "flux_err"))
+                            flux_err_source=payload.get("flux_err_source", "flux_err"),
+                            **{key: payload.get(key, value) for key, value in _TIME_DEFAULTS.items()})
         seconds = _time.perf_counter() - started
         print(f"[download] {star_id} ({mission}): "
               f"{np.asarray(payload['time']).size} rows in {seconds:.1f}s -> {path}")
@@ -172,6 +193,7 @@ def load_star(star_id, mission, cache_dir="data/cache", author=None, offline=Fal
         "keep_quality_nan": keep_quality_nan,
         "cached": cached,
         "flux_err_source": _scalar(payload.get("flux_err_source"), "flux_err"),
+        **{key: _scalar(payload.get(key), value) for key, value in _TIME_DEFAULTS.items()},
     }
     return LightCurve(star_id=star_id, mission=mission, time=time, flux=flux,
                       flux_err=flux_err, meta=meta)

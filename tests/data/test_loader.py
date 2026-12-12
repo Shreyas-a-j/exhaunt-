@@ -136,3 +136,27 @@ def test_real_download_is_sorted_and_normalised(tmp_path):
     assert lc.time.size > 1000
     assert np.all(np.diff(lc.time) > 0)
     assert np.isfinite(np.median(lc.flux))
+
+
+def test_time_coordinates_round_trip_from_product_and_legacy_is_unknown(tmp_path, monkeypatch):
+    from astropy.time import Time
+    time = Time([2454834.,2454835.],format='jd',scale='tdb')
+    coordinates=loader._time_coordinates(time)
+    assert coordinates['time_scale']=='tdb' and coordinates['time_reference_jd']==0
+    payload={**FAKE,**coordinates}
+    monkeypatch.setattr(loader,'_download',lambda *a,**k:payload)
+    loader.load_star('KIC 1','kepler',cache_dir=tmp_path)
+    cached=loader.load_star('KIC 1','kepler',cache_dir=tmp_path,offline=True)
+    assert all(cached.meta[k]==v for k,v in coordinates.items())
+    np.savez(tmp_path/'kic_2_kepler_default.npz',**FAKE)
+    legacy=loader.load_star('KIC 2','kepler',cache_dir=tmp_path,offline=True)
+    assert legacy.meta['time_format']=='unknown'
+    assert np.isnan(legacy.meta['time_reference_jd'])
+
+
+def test_bkjd_reference_is_measured_from_time_object():
+    import lightkurve  # registers mission time formats
+    from astropy.time import Time
+    coordinates=loader._time_coordinates(Time([1.,2.],format='bkjd',scale='tdb'))
+    assert coordinates['time_reference_jd']==pytest.approx(2454833.)
+    assert coordinates['time_format']=='bkjd'

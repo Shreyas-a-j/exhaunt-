@@ -64,3 +64,10 @@ def test_corrupt_and_incomplete_star_files_return_none(results_dir):
 def test_depth_column_uses_fraction_to_ppm_conversion():
     from dashboard.app import _leaderboard_table
     assert _leaderboard_table([{'depth': .003}]).iloc[0]['Depth (ppm)'] == '3000'
+
+
+def test_few_event_artifact_is_separate_from_primary(results_dir):
+    (results_dir/'candidates.json').write_text('[{"star_id":"primary","n_transits":5}]')
+    (results_dir/'few_event_candidates.json').write_text('[{"star_id":"few","n_transits":2,"rank":0}]')
+    assert [row['star_id'] for row in da.load_candidates()]==['primary']
+    assert [row['star_id'] for row in da.load_few_event_candidates()]==['few']
