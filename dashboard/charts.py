@@ -111,7 +111,8 @@ def spectrum(curve, candidate):
 def metric_bars(comparison):
     rows = []
     for method,name in [('tls_gp','TLS + GP'),('bls','Standard BLS')]:
-        for key,title in [('recall','Known planets'),('aligned_recovered_at_1pct_fap','Injected period + phase'),
+        for key,title in [('period_search_recovery','Known planets: period found'),
+                          ('recall','Known planets: accepted at 1% FAP'),('aligned_recovered_at_1pct_fap','Injected period + phase'),
                           ('held_out_false_alarm','Held-out noise alarms'),('eb_rejected','Binary rejection'),
                           ('quiet_false_alarm','Observed quiet-star alarms')]:
             metric = comparison.get('methods',{}).get(method,{}).get(key,{})
@@ -131,12 +132,13 @@ def metric_bars(comparison):
 
 
 def null_histogram(table, threshold):
-    if table is None or 'sde_top' not in table:
+    if table is None or not {'statistic_top','sde_top'}.intersection(table.columns):
         return None
-    frame = table[['sde_top']].copy()
+    column = 'statistic_top' if 'statistic_top' in table else 'sde_top'
+    frame = table[[column]].rename(columns={column:'statistic'}).copy()
     frame['split'] = table['split'] if 'split' in table else 'Calibration'
     layers = [{'data':{'values':values(frame)},'mark':{'type':'bar','opacity':.55},'encoding':{
-        'x':{'field':'sde_top','type':'quantitative','bin':{'maxbins':45},'title':'Null search strength'},
+        'x':{'field':'statistic','type':'quantitative','bin':{'maxbins':45},'title':'Null search statistic'},
         'y':{'aggregate':'count','type':'quantitative','title':'Noise simulations'},
         'color':{'field':'split','scale':{'range':['#2876b8','#d48a24']},'title':'Split'},
         'tooltip':[{'field':'split'},{'aggregate':'count','title':'Simulations'}]}}]

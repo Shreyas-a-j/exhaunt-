@@ -376,6 +376,8 @@ def page_accuracy():
         st.warning("STUB display fixture. These numbers demonstrate the layout; they are not measured performance.")
     st.info(f"Small benchmark: {accuracy.get('n_planets', '—')} planets, {accuracy.get('n_eb', '—')} eclipsing binaries and {accuracy.get('n_quiet', '—')} quiet stars. Read the counts and intervals with each percentage.")
     calibration = accuracy.get("calibration") or {}
+    statistic_label = {'bls_residual_scaled_depth_snr':'Residual-scaled transit-depth SNR',
+                       'tls_sde':'TLS SDE'}.get(accuracy.get('statistic_name'),'Legacy SDE')
     if calibration.get("operating_point_resolved") is False:
         st.warning("The null sample cannot resolve the requested false-alarm rate. Threshold-dependent metrics are unavailable; more calibration trials are needed.")
     columns = st.columns(3)
@@ -391,6 +393,7 @@ def page_accuracy():
         ("quiet_false_alarm", "Quiet-star false alarms", "Quiet stars with a detection above the null threshold; lower is better."),
     ]
     for key, title, meaning in [
+        ("period_search_recovery", "Known-planet periods found", "Matching periods before false-alarm acceptance. A found period can still fail the acceptance gate."),
         ("exact_recovery", "Exact-period recovery", "Planets with an exact-period recovery under the accumulated-drift rule."),
         ("harmonic_recovery", "Harmonic-only recovery", "Planets recovered only at an allowed alias; no exact-period recovery passed."),
         ("held_out_false_alarm", "Held-out null false alarms", "Independent test trials exceeding the calibration threshold.")]:
@@ -408,6 +411,7 @@ def page_accuracy():
                      "95% interval": _interval(metric.get("ci")),
                      "Meaning": "Known planets among the top-ranked validation detections."})
     st.subheader('Noise calibration — calibration vs held-out simulations')
+    st.caption(f'The horizontal axis uses {statistic_label}.')
     histogram = charts.null_histogram(da.load_table('null_table.parquet'),accuracy.get('sde_threshold'))
     if histogram:
         st.vega_lite_chart(spec=histogram,width='stretch',key='accuracy-nulls')
@@ -420,7 +424,9 @@ def page_accuracy():
     st.caption("Intervals express sampling uncertainty. This small benchmark does not establish performance across all stars; quiet stars can contain undetected planets.")
     with st.expander("Validation setup & injection recovery"):
         st.write(f"Detector: {accuracy.get('detector', '—')} · Null trials: {accuracy.get('n_null', '—')} · Recorded: {accuracy.get('generated', '—')}")
-        st.caption(f"SDE threshold: {_f(accuracy.get('sde_threshold'), 2)} · Requested false-alarm rate: {_pct(accuracy.get('far'))}")
+        st.caption(f"Calibration statistic: {statistic_label} · Threshold: {_f(accuracy.get('statistic_threshold',accuracy.get('sde_threshold')), 2)} · Requested false-alarm rate: {_pct(accuracy.get('far'))}")
+        if accuracy.get('statistic_name') == 'bls_residual_scaled_depth_snr':
+            st.caption('BLS is calibrated on transit-depth SNR with a robust residual-noise floor. Its SDE-like value is a spectrum-shape diagnostic and does not set acceptance.')
         if calibration:
             st.write(f"Calibration trials: {calibration.get('n_calibration', '—')} · Held-out trials: {calibration.get('n_test', '—')} · Minimum resolvable FAP: {_pct(calibration.get('minimum_resolvable_fap'))}")
             st.caption(calibration.get('threshold_reuse', ''))

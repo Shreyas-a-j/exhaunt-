@@ -66,3 +66,29 @@ def test_legacy_curve_does_not_claim_to_show_original_dropped_points(monkeypatch
     assert not at.exception
     assert any('older result did not save original' in i.value for i in at.info)
     assert not any(h.value=='1 · Input — all measurements' for h in at.subheader)
+
+
+def test_null_histogram_uses_named_statistic_instead_of_legacy_sde():
+    table = pd.DataFrame({'sde_top':[100.,200.], 'statistic_top':[4.,8.],
+                          'split':['calibration','test']})
+    spec=charts.null_histogram(table,7.)
+    assert [row['statistic'] for row in spec['layer'][0]['data']['values']]==[4.,8.]
+    assert spec['layer'][0]['encoding']['x']['field']=='statistic'
+    assert spec['layer'][1]['data']['values']==[{'threshold':7.}]
+
+
+def test_accuracy_names_the_bls_statistic_and_separates_period_search(monkeypatch,tmp_path):
+    from streamlit.testing.v1 import AppTest
+    from dashboard import app
+    monkeypatch.setattr(da,'RESULTS_DIR',tmp_path/'absent')
+    metric=dict(k=5,n=5,value=1.,ci=[.48,1.])
+    monkeypatch.setattr(da,'load_accuracy',lambda:dict(detector='bls',
+        statistic_name='bls_residual_scaled_depth_snr',statistic_threshold=50.,far=.01,
+        period_search_recovery=metric,recall=dict(k=4,n=5,value=.8,ci=[.28,.99])))
+    at=AppTest.from_file(app.__file__,default_timeout=60).run()
+    at.sidebar.radio[0].set_value('Accuracy').run()
+    assert not at.exception
+    assert any('Residual-scaled transit-depth SNR' in c.value for c in at.caption)
+    tables=[x.value for x in at.dataframe]
+    assert any('Known-planet periods found' in table.get('Measure',[]).tolist()
+               for table in tables if 'Measure' in table)
