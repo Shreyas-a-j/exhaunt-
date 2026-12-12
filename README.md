@@ -1,165 +1,196 @@
-# StarForge — Exoplanet Signal Hunter
+# StarForge
 
-Team NINFINIX · SW-3
+**See how a dip in starlight becomes a candidate signal.** StarForge runs two
+exoplanet-search pipelines—standard BLS and TLS 2.x + GP—and shows the original
+measurements, dropped points, cleaning, transit search and validation in graphs.
+Built by team NINFINIX for SW-3.
 
-StarForge loads public Kepler/K2/TESS photometry, preserves transit dips while
-removing trends and positive outliers, searches with TLS + GP or standard BLS, vets candidates,
-and ranks them against an empirical false-alarm sample. The dashboard shows the
-input points, dropped samples, trend, cleaned light curve and folded transit.
+## Start the dashboard
 
-The paired-period audit fits a correlated-noise model, profiles the period
-difference, generates separate calibration/test injection controls, and applies
-the fixed decision rule. **Abstain is a valid scientific result.** A likelihood
-ratio alone is not a significance or a planet detection.
-
-## Install
-
-Python 3.11 is the CI environment. Install the existing dependency list:
+Use Python 3.11 (the CI version), with Git available for the pinned TLS source:
 
 ```bash
 python3.11 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
-python -m compileall -q starforge dashboard run_pipeline.py run_case_study.py
-python -m pytest -q
-python -m unittest discover -s .github/tests -p 'test_*.py'
+streamlit run dashboard/app.py --server.address 127.0.0.1 --server.port 8511
 ```
 
-The existing TLS dependency is pinned to upstream commit `c064cfbfa72aba070276942394155687e5546188` (package version 2.3.0). It provides the TLS 2.x GP search on retained raw flux. Standard Astropy BLS remains available on flattened flux, using likelihood power and a duration-resolved period grid. The two methods are measured on the same source arrays and injections in [the detector comparison](docs/DETECTOR_COMPARISON.md).
-TLS and BLS SDE scales differ; use nulls generated with the detector that ran.
-No ML or LLM calls participate in scientific decisions.
+Open **http://127.0.0.1:8511**. When real results are available, the app reads them
+from `results/`. A fresh clone shows clearly labelled **STUB display fixtures**
+until you download data and generate results. Fixtures are never presented as
+measured scientific performance.
 
-## Layer 1: download, validate, calibrate, display
+## Use the product
 
-The first invocation downloads public data into ignored `data/cache/`. Repeating
-with `--offline` uses that cache and never substitutes synthetic data on a miss.
+- **Pipelines:** choose the **TLS 2.x + GP** or **Standard BLS** tab. Run the
+  detector, select a star and signal, and inspect every saved preparation stage.
+  Full-width charts support pan, zoom, reset and full-screen viewing. An overview
+  layout, CSV exports and a print-quality PNG are also available.
+- **Leaderboard:** browse and filter stored signals, then inspect a selected
+  candidate. A tier is a review aid, not planet confirmation.
+- **Candidate quick check:** follow input → screened raw + trend → flattened
+  flux → folded transit, with the search spectrum and point-removal counts.
+- **Accuracy:** inspect observed benchmark results, intervals and the
+  calibration/held-out noise distributions.
+- **Compare detectors:** compare recovery, false alarms and warm runtime using
+  identical source arrays and injected signals, with separate calibrations.
+- **Case study:** inspect the saved paired-period audit and its control trials.
+
+The **Saved run** selector keeps each detector's candidates and validation
+separate. Pipeline buttons use the nine cached benchmark stars and the exact
+settings recorded in the corresponding null table, including the 5,000-point
+limit. Runs execute in the background with a live log. A failed, timed-out or
+uncalibrated run leaves the previous saved results available. Successful runs
+publish a complete, separate result directory; historical outputs remain intact.
+The buttons do not download data, generate new calibration, or rerun the paired
+comparison.
+
+## What the two pipelines do
+
+```mermaid
+flowchart LR
+  A[Public light curve] --> B[Quality and invalid-point screening]
+  B --> C[Positive-outlier clipping]
+  C --> D[Screened raw flux]
+  D --> E[TLS 2.x + GP search]
+  D --> F[Wotan flattening]
+  F --> G[BLS search]
+  G --> H[Protect transits and refit]
+  E --> I[Vetting and detector-matched FAP]
+  H --> I
+  I --> J[Primary candidates and separate few-event signals]
+```
+
+**TLS + GP** searches retained raw flux using a fitted correlated-noise baseline
+and transit-shaped templates. The exact upstream revision is
+`c064cfbfa72aba070276942394155687e5546188`; its installed package version is
+**2.3.0**. “TLS 2.0” refers to the upstream 2.x method family. Its GP API is
+experimental and an explicit GP request never silently substitutes BLS.
+
+**Standard BLS** searches flattened flux with Astropy BoxLeastSquares, likelihood
+power and a period grid that resolves short transits over the recorded span.
+It repeats cleaning/search after protecting detected transit windows.
+
+The orange trend and flattened curve in the GP view are **Wotan display/vetting
+products**, not a saved GP prediction. Plots read saved measurements; folding,
+binning and chart interaction do not rerun detection or change the ranking.
+Dropped quality/invalid samples and clipped bright outliers use distinct markers.
+Signals with fewer than three observed events stay outside the primary ranking.
+
+## Recorded detector comparison
+
+| Measure | TLS + GP | Standard BLS |
+|---|---:|---:|
+| Phase-aligned injected signals at 1% empirical FAP | 64/72 | 0/72 |
+| Known planets recovered in the paired benchmark | 5/5 | 0/5 |
+| Held-out simulated noise alarms | 7/1,000 | 18/1,000 |
+| Median warm end-to-end runtime per star | 4.312 s | 7.732 s |
+
+Each detector used **1,000 calibration and 1,000 disjoint held-out streams**.
+These measurements concern a fixed injection grid, two quiet-star backgrounds,
+a small observed truth sample and the first 5,000 screened points per source.
+They do not establish universal detector superiority. A saved candidate can be
+found by the search but fail the calibrated recovery threshold; BLS's recorded
+14 candidates are not 14 validated planets.
+
+Confidence means **1 − empirical false-alarm probability**, with uncertainty from
+the finite null sample. It is not the probability that a planet exists. Quiet
+catalogue stars can contain unknown signals. Read the actual counts and
+intervals in the dashboard and [comparison protocol](docs/DETECTOR_COMPARISON.md).
+Exact commands and generation records are in [RUNTIME.md](docs/RUNTIME.md).
+
+## Generate real results
+
+Download the committed public benchmark once. Subsequent commands stay offline:
 
 ```bash
 python -c 'from starforge.data.loader import load_star; from starforge.validate.truth import build_truth_set; [load_star(r.star_id,r.mission) for r in build_truth_set(5,2,2,offline=True).itertuples()]'
-
-python -m starforge.validate.run_validation --offline \
-  --n-planets 5 --n-eb 2 --n-quiet 2 --n-null 2000 \
-  --null-mode gp_parametric --max-points 5000 \
-  --detector tls_gp --seed 0 --n-jobs 4 --out results
-
-python run_pipeline.py --stars configs/validation_smoke.txt \
-  --mission kepler --detector tls_gp --max-points 5000 --offline \
-  --null results/null_table.parquet --out results
-
-streamlit run dashboard/app.py
 ```
 
-The download command uses the committed seed set; validation then reads exactly that cached sample. The sample
-contains all three truth labels. Its metrics are a small-sample check, not a
-population-wide accuracy estimate. Counts, confidence intervals and detector
-provenance are in `results/accuracy.json`. Quiet stars can hide undetected planets.
-The committed seed list identifies its archive sources; an online query can
-select a different population, so record the run command and seed.
-
-`configs/smoke.txt` remains the five-planet quick run. Its cached measurements and
-all extended-run outputs can be reproduced from the commands in `docs/RUNTIME.md`.
-
-The delivered comparison uses the first 5,000 screened points per source, with identical point limits for detection, controls and injections. Each detector has 1,000 calibration streams and 1,000 disjoint held-out streams. These are conditional GP-noise simulations fitted to two recorded quiet stars, not 2,000 independent observed targets. Real inverted curves and unmodified quiet curves are saved separately as stress checks.
-
-The completed BLS calibration took 2086.8828007300035 s and produced a threshold of
-50.36389512042082. The completed paired report took 335.18357601499883 s. Its
-measured result is 64/72 phase-aligned injections for TLS + GP versus 0/72 for
-standard BLS, with held-out false alarms of 7/1,000 versus 18/1,000 and median
-warm runtimes of 4.312 s versus 7.732 s per star. See
-`results/detector_comparison.md`.
-
-Signals with fewer than three observed events are stored separately and never enter the primary ranking. The manifest records the full configuration, detector revision and source time format, scale and reference. Missing time metadata remains unknown rather than being inferred from a target name.
-
-Candidate confidence is **1 − empirical false-alarm probability**, with a stored
-interval. It is not the probability that a planet exists. When no matching null
-sample is available, FAP/confidence remain uncalibrated instead of borrowing a
-null distribution from a different detector.
-
-## Layer 2: real paired-period case study
-
-Download the target and the documented same-campaign control once:
+Generate each detector's own calibration. These are substantial science jobs,
+separate from the dashboard's run buttons:
 
 ```bash
-python -c 'from starforge.data.loader import load_star; [load_star(s,"k2",author="EVEREST") for s in ("EPIC 212700926","EPIC 212700823")]'
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python -m starforge.validate.run_validation \
+  --offline --n-planets 5 --n-eb 2 --n-quiet 2 --n-null 2000 \
+  --null-mode gp_parametric --max-points 5000 --detector tls_gp \
+  --seed 0 --n-jobs 4 --out results
 
-python run_case_study.py --star "EPIC 212700926" --mission k2 \
-  --author EVEREST --detector tls_gp --max-points 5000 --offline \
-  --control-stars configs/case_quiet.txt --n-null 200 --n-alt 100 \
-  --n-jobs 4 --resume --out results
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python -m starforge.validate.run_validation \
+  --offline --n-planets 5 --n-eb 2 --n-quiet 2 --n-null 2000 \
+  --null-mode gp_parametric --max-points 5000 --detector bls \
+  --seed 0 --n-jobs 4 --out results/bls
 ```
 
-The broad search runs first. If it does not recover two distinct near-equal-period
-signals, the CLI records a retry restricted to the original case-study window,
-9.3–9.7 days. Two detections of the same transit phase do not form a pair.
-Reported periods, depths, likelihoods and controls come from the code, not from
-literature values supplied as detections.
+Then use the dashboard buttons, or run the same pipelines directly:
 
-The control list names a K2 Campaign 17 EVEREST star with no entry in the archive's
-K2 planet/candidate table when checked. That catalogue condition does not prove
-absence of a planet. EVEREST's published `FRAW_ERR` is used when corrected-flux
-errors are wholly missing, and its provenance is recorded.
+```bash
+python run_pipeline.py --stars configs/validation_smoke.txt --mission kepler \
+  --detector tls_gp --max-points 5000 --offline \
+  --null results/null_table.parquet --out results
 
-Calibration is bounded by the requested trial counts and writes atomic checkpoints
-at each batch. `--resume` validates the target, data fingerprint, fitting settings,
-control list and trial configuration before continuing. Workers receive the
-explicit offline/author policy. `--controls results/pair_controls.parquet` reuses a
-matching completed calibration instead of recomputing it. A missing target,
-missing controls, lost signal, insufficient null sample or weak empirical power
-produces an explicit abstention; missing inputs do not become a positive verdict.
+python run_pipeline.py --stars configs/validation_smoke.txt --mission kepler \
+  --detector bls --max-points 5000 --offline \
+  --null results/bls/null_table.parquet --out results/bls
+```
 
-The summary includes a conditional Fisher timing proxy and the required timing
-precision under independent-event assumptions. Empirical held-out injections,
-rather than that proxy, determine the final verdict. No claim of planet identity,
-co-orbital dynamics, masses or stability follows from this audit.
+To reproduce the paired detector experiment after calibration:
 
-## Dashboard acceptance
+```bash
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python -m starforge.rank.benchmark --phase all
+```
 
-The dashboard reads only stored result files; folding/binning are display operations.
+Run timings after other heavy jobs finish. Null streams use distinct seeded draws
+conditional on the recorded fitted noise models, not thousands of independent
+observed stars. Detector revision/configuration mismatches leave FAP uncalibrated.
+Legacy cache entries with missing time metadata stay explicitly unknown; a new
+public download preserves the source time format, scale and reference.
 
-- **Leaderboard:** rank, tier, period, depth in ppm, duration, SNR, SDE, detector,
-  confidence interval, transit count and raised flags.
-- **Candidate quick check:** input raw with quality/NaN drops and positive outliers
-  marked distinctly; screened raw with trend; cleaned flux; binned folded transit
-  with its window shaded. Captions give the actual removal counts.
-- **Accuracy:** every metric has `k`, `n`, `value`, and a Clopper–Pearson interval.
-- **Compare detectors:** calibrated recovery, held-out false alarms, paired injection outcomes and measured runtime for TLS + GP and standard BLS.
-- **Case study:** verdict including abstention, power check, period-difference
-  profile, null/alternative controls and photometry's limits.
+## Where results live
 
-NaN-flux drops with known times are marked on the input panel's axis baseline,
-not assigned invented flux values. Older star files without level-strip arrays
-use the three-panel view. Missing/corrupt optional files yield information messages.
-When no real run exists, committed display fixtures are visibly labelled **STUB**.
-Partial real results never silently borrow fixture accuracy or case-study values.
-
-## Outputs
-
-| File under `results/` | Contents |
+| Location | Contents |
 |---|---|
-| `candidates.json` | Vetted/ranked candidates with FAP and confidence intervals |
-| `few_event_candidates.json` | Signals with fewer than three observed transits, outside the primary ranking |
-| `stars/<slug>.npz` | Raw, trend, cleaned flux, periodogram, input arrays and stage/drop counts |
-| `run_manifest.json` | Full configuration, actual detector/source, data hashes, time coordinates, per-star null count, failures and measured runtime |
-| `accuracy.json` | Truth counts, null threshold and metrics with intervals |
-| `null_table.parquet` | Empirical Layer 1 null searches and detector provenance |
-| `detector_comparison.json` | Prespecified paired protocol, measured results, input hashes and limitations |
-| `detector_paired_injections.parquet` | Every paired injected case and each detector’s calibrated result |
-| `injection_recovery.parquet` | Layer 1 injected parameters and measured recovery |
-| `pair_summary.json` | Pair inputs, noise fit, timing proxy, calibration counts and verdict |
-| `pair_profile.parquet` | Actual zero-offset null and nuisance-refined likelihood profile |
-| `pair_controls.parquet` | Calibration/test null and alternative trials with checkpoint metadata |
+| `results/`, `results/bls/` | Initial GP and BLS runs, calibration and accuracy |
+| `results/runs/<detector>_<id>/` | Complete runs launched by the dashboard, with logs |
+| `results/run_index.json` | Pointer to the latest successfully published run per detector |
+| `stars/<slug>.npz` within a run | Input, stage codes, screened/flattened flux, trend and spectrum |
+| `run_manifest.json` within a run | Full configuration, time coordinates, hashes, detector and failures |
+| `detector_comparison.json` and `.md` | Paired measurements, protocol and limitations |
+| `detector_paired_injections.parquet` | Every paired injected case |
+| `pair_summary.json` and pair tables | The separate near-equal-period audit |
 
-Real data and generated results are ignored by Git. No private manuscripts, emails,
-credentials or unpublished data belong in this repository.
+Generated science data and credentials are ignored by Git. Missing optional
+artifacts produce information messages, never fixture measurements mixed into a
+real run.
 
-## Development and delivery
+## Local Adaption environment
 
-Contracts in `starforge/contracts.py` remain frozen and signature-tested. A owns
-integration/ranking/decisions/docs; B data/dashboard; C search/noise/joint fitting;
-D vetting/validation. Keep owner changes in separate branches/PRs. The integrator
-can submit an owner-prefixed branch, whose path guard still permits only that
-owner's files; the ownership table is read from the base commit.
+The Adaption API stress test is deferred. Prepare the local environment without
+putting a key in source code or chat:
 
-All changes go through PRs with green ownership and offline-test checks. Demo from
-a tested commit recorded in the completion log; see `docs/DEMO.md` and
-`docs/RUNTIME.md` for the measured run record and limitations.
+```bash
+cp configs/adaption.env.example .env
+chmod 600 .env
+# Edit .env locally to set ADAPTION_API_KEY, then load it:
+set -a
+source .env
+set +a
+```
+
+`.env` is ignored by Git. Starting the dashboard does not read this key or call
+Adaption. No API credits are consumed by the product. Provider-based scenario
+expansion can be run separately when you are ready; generated scenarios must not
+make scientific classifications or replace measured pipeline outcomes.
+
+## Verify the checkout
+
+```bash
+python -m compileall -q starforge dashboard run_pipeline.py run_case_study.py
+python -m pytest -o addopts='-m "not network" -q'
+python -m unittest discover -s .github/tests -p 'test_*.py'
+```
+
+Tests use committed offline fixtures. A synthetic smoke test checks the harness;
+it is not a substitute for the recorded real-data comparison. No ML or LLM
+participates in detection, vetting, ranking or the pair-audit decision.
