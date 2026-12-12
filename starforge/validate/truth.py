@@ -129,7 +129,7 @@ def _online_planets(n_planets, rng):
                 "label": "planet",
                 "period": _float_or_nan(record["pl_orbper"]),
                 "t0": _float_or_nan(record["pl_tranmid"]),
-                "depth": _float_or_nan(record["pl_trandep"]) / 1.0e6,
+                "depth": _float_or_nan(record["pl_trandep"]) / 100.0,  # ps: percent
                 "duration": _float_or_nan(record["pl_trandur"]) / 24.0,
                 "source": "NASA Exoplanet Archive ps: CONFIRMED K2 planet",
             })
@@ -167,7 +167,8 @@ def _online_eb(n_eb, rng):
                        "koi_fpflag_ss=1"),
         })
     rows = [row for row in _unique_by_star(rows)
-            if np.isfinite(row["period"]) and np.isfinite(row["depth"])]
+            if np.isfinite(row["period"]) and np.isfinite(row["depth"])
+            and np.isfinite(row["duration"])]
     return _sample(rows, n_eb, rng)
 
 

@@ -95,6 +95,29 @@ def test_empty_groups_report_nan_intervals_not_a_fake_zero():
     assert all(math.isnan(value) for value in result["eb_rejected"]["ci"])
 
 
+@pytest.mark.parametrize("confidence", [0.9, np.nan])
+def test_precision_ties_use_sde_independent_of_truth_order(confidence):
+    planet = _truth()[0]
+    quiet = [dict(_truth()[-1], star_id=f"quiet-{i}") for i in range(20)]
+    results = {row["star_id"]: [_candidate(row["star_id"], 7.0, 8.0, confidence)]
+               for row in quiet}
+    results["A"] = [_candidate("A", 5.0, 20.0, confidence)]
+    for rows in (quiet + [planet], [planet] + quiet):
+        result = evaluate_accuracy(rows, results, [1.0, 2.0])
+        assert result["precision_at"]["10"]["k"] == 1
+        assert result["precision_at"]["20"]["k"] == 1
+
+
+def test_recovered_and_eb_candidate_ties_also_use_sde():
+    results = {"A": [_candidate("A", 10.0, 8.0, 0.9),
+                     _candidate("A", 5.0, 20.0, 0.9)],
+               "EB": [_candidate("EB", 4.0, 8.0, np.nan),
+                      _candidate("EB", 4.0, 20.0, np.nan, tier="likely_fp")]}
+    result = evaluate_accuracy(_truth(), results, [1.0, 2.0])
+    assert result["period_accuracy"]["k"] == 1
+    assert result["eb_rejected"]["k"] == 1
+
+
 def _fake_result(lc):
     candidate = Candidate(lc.star_id, period=5.0, t0=1.0, duration=0.1, depth=0.003,
                           snr=12.0, sde=9.0, n_transits=4, detector="fake",

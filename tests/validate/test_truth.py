@@ -49,6 +49,31 @@ def test_zero_request_returns_an_empty_frame_with_the_schema():
     assert list(truth.columns) == TRUTH_COLUMNS
 
 
+def test_online_depth_units_and_nonfinite_eb_duration(monkeypatch):
+    from astroquery.ipac.nexsci.nasa_exoplanet_archive import NasaExoplanetArchive
+    from starforge.validate.truth import _online_eb, _online_planets
+
+    koi = dict(kepid=1, kepler_name="test", koi_period=5.0, koi_time0bk=1.0,
+               koi_depth=3000.0, koi_duration=3.0)
+    ps = dict(hostname="EPIC 2", pl_orbper=5.0, pl_tranmid=1.0,
+              pl_trandep=0.3, pl_trandur=3.0)
+
+    def query(**kwargs):
+        if kwargs["table"] == "ps":
+            return [ps]
+        if "FALSE POSITIVE" in kwargs["where"]:
+            return [koi, dict(koi, kepid=3, koi_duration=np.nan)]
+        return [koi]
+
+    monkeypatch.setattr(NasaExoplanetArchive, "query_criteria", query)
+    planets = _online_planets(2, np.random.default_rng(0))
+    assert len(planets) == 2
+    assert [row["depth"] for row in planets] == pytest.approx([0.003, 0.003])
+    assert [row["duration"] for row in planets] == pytest.approx([0.125, 0.125])
+    ebs = _online_eb(2, np.random.default_rng(0))
+    assert [row["star_id"] for row in ebs] == ["KIC 1"]
+
+
 @pytest.mark.network
 def test_online_truth_query_returns_labelled_rows():
     truth = build_truth_set(n_planets=2, n_eb=1, n_quiet=1, seed=0, offline=False)
