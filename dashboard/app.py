@@ -304,6 +304,58 @@ def page_accuracy():
             st.info("No injection-recovery table is available for this run.")
 
 
+
+def _comparison_table(comparison):
+    rows = []
+    for label, key in [("Known planets recovered", "recall"),
+                       ("Exact-period planets recovered", "exact_recovery"),
+                       ("Harmonic-only planets recovered", "harmonic_recovery"),
+                       ("Injected signals recovered · period", "recovered_at_1pct_fap"),
+                       ("Injected signals recovered · period + phase", "aligned_recovered_at_1pct_fap"),
+                       ("Held-out noise false alarms · lower is better", "held_out_false_alarm")]:
+        row = {"Measure": label}
+        for method, name in [("tls_gp", "TLS + GP"), ("bls", "Standard BLS")]:
+            metric = (comparison.get("methods", {}).get(method, {}).get(key) or {})
+            row[name] = (f"{metric.get('k', '—')} / {metric.get('n', '—')} · {_pct(metric.get('value'))}"
+                         f" · 95% interval {_interval(metric.get('ci'))}")
+        rows.append(row)
+    row = {"Measure": "Median warm runtime per star · lower is better"}
+    for method, name in [("tls_gp", "TLS + GP"), ("bls", "Standard BLS")]:
+        timing = comparison.get("methods", {}).get(method, {}).get("warm_runtime_seconds", {})
+        row[name] = f"{_f(timing.get('median'), 2)} seconds"
+    return pd.DataFrame(rows + [row])
+
+
+def page_comparison():
+    st.title("Compare the detectors")
+    st.write("Does a transit-shaped search with a noise model recover more signals than a standard box-shaped search?")
+    comparison = da.load_detector_comparison()
+    if not comparison:
+        st.info("No completed detector comparison has been saved yet. This page displays measured experiments when detector_comparison.json is available.")
+        return
+    st.subheader("What the experiment found")
+    st.write(comparison.get("conclusion", "The saved comparison has no conclusion."))
+    st.caption("TLS + GP fits a correlated-noise baseline to raw flux. Standard BLS searches cleaned flux with box-shaped transits. Both use the same source observations, period bounds and injected signals, with their own false-alarm calibration.")
+    st.dataframe(_comparison_table(comparison), hide_index=True, width="stretch")
+    st.caption("Recovery rows use a 1% empirical false-alarm operating point. Period recovery allows the recorded harmonic aliases; period + phase also checks the event timing. The intervals describe this fixed experiment.")
+    paired = comparison.get("paired_injections") or {}
+    st.subheader("The same injected cases, side by side")
+    columns = st.columns(4)
+    for col, key, label in zip(columns, ["both", "tls_gp_only", "bls_only", "neither"],
+                              ["Both recovered", "TLS + GP only", "BLS only", "Neither recovered"]):
+        col.metric(label, str(paired.get(key, "—")), border=True)
+    st.caption(f"All {paired.get('n', '—')} paired trials retained · Two-sided exact paired-test p-value: {_f(paired.get('exact_mcnemar_p'), 4)}. A small value supports a difference on this grid; it does not establish performance across all stars.")
+    st.warning("The noise controls and injected signals reuse the recorded quiet-star backgrounds. This is a conditional comparison on a small observed sample.")
+    with st.expander("Experiment setup, limitations & saved evidence"):
+        protocol = comparison.get("protocol") or {}
+        st.write(f"Points per source: up to {protocol.get('max_points', '—')} · Simulated noise trials per detector: {protocol.get('null_trials_per_detector', '—')} · Half calibrate the threshold; half test it.")
+        st.caption("Raw SDE values use different detector scales. Compare calibrated recovery and false alarms, rather than the numerical size of SDE.")
+        for limit in comparison.get("limits") or []:
+            st.write(limit)
+        st.caption("Saved evidence: detector_comparison.json, detector_timings.parquet and comparison_runs/ contain the full protocol, input hashes, per-case outputs and timings.")
+        st.download_button("Download the measured comparison", json.dumps(comparison, indent=2),
+                           file_name="detector_comparison.json", mime="application/json")
+
 def page_case_study():
     st.title("Paired-period case study")
     st.write("Do the two repeating signals require different orbital periods?")
@@ -360,10 +412,11 @@ def main():
     st.markdown(f"<style>{(Path(__file__).with_name('style.css')).read_text()}</style>", unsafe_allow_html=True)
     st.sidebar.markdown("## StarForge")
     st.sidebar.caption("EXOPLANET SIGNAL EXPLORER")
-    page = st.sidebar.radio("Workspace", ["Leaderboard", "Candidate quick check", "Accuracy", "Case study"], key="view")
+    page = st.sidebar.radio("Workspace", ["Leaderboard", "Candidate quick check", "Accuracy", "Compare detectors", "Case study"], key="view")
     st.sidebar.caption({"Leaderboard": "Start here: browse the saved signals.",
                         "Candidate quick check": "Follow one signal through every preparation step.",
                         "Accuracy": "Understand the measured benchmark and its limits.",
+                        "Compare detectors": "Compare measured TLS + GP and standard BLS performance.",
                         "Case study": "Read the paired-period result and its calibration."}[page])
     st.sidebar.divider()
     st.sidebar.markdown("**Display fixtures · STUB**" if da.is_stub() else "**Saved scientific results**")
@@ -377,7 +430,7 @@ def main():
     previous_page = st.session_state.get("_last_rendered_view")
     st.session_state["_last_rendered_view"] = page
     {"Leaderboard": page_leaderboard, "Candidate quick check": lambda rows: page_quick_check(rows + da.load_few_event_candidates()),
-     "Accuracy": lambda _: page_accuracy(), "Case study": lambda _: page_case_study()}[page](candidates)
+     "Accuracy": lambda _: page_accuracy(), "Compare detectors": lambda _: page_comparison(), "Case study": lambda _: page_case_study()}[page](candidates)
     if previous_page != page:
         st.html("""<script>
           requestAnimationFrame(() => {
