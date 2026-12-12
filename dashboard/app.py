@@ -206,6 +206,8 @@ def page_quick_check(candidates):
     if c.get("detector") == "tls_gp":
         st.caption("TLS + GP searched the screened raw flux jointly with stellar variability. The flattened panel is a separate Wotan display product, not the GP search input.")
     if da.has_level_strip(curve):
+        counts = da.level_counts(curve)
+        st.caption(f"{counts['n_in']:,} input measurements · {counts['n_quality']:,} quality drops · {counts['n_nan']:,} invalid rows · {counts['n_clipped']:,} bright outliers removed · {counts['n_kept']:,} samples retained.")
         _figure(plots.level_strip_figure(curve, c, layout="grid"))
     else:
         _figure(plots.three_panel_figure(curve, c))
@@ -219,6 +221,16 @@ def page_quick_check(candidates):
             st.dataframe(flags, hide_index=True, width="stretch")
     with st.expander("Search diagnostics"):
         st.caption(f"Detector: {c.get('detector', '—')} · SNR: {_f(c.get('snr'), 1)} · SDE: {_f(c.get('sde'), 1)} · Recorded transits: {c.get('n_transits', '—')}")
+        manifest = da.load_json("run_manifest.json", {}) or {}
+        star = next((row for row in manifest.get("stars", []) if row.get("star_id") == c.get("star_id")), {})
+        coordinate = star.get("time") or {}
+        if coordinate:
+            st.caption(f"Time coordinate: {coordinate.get('time_format', 'unknown')} ({coordinate.get('time_scale', 'unknown')}) · JD reference: {_f(coordinate.get('time_reference_jd'), 1)} · Recorded input points: {star.get('input_points', '—')}")
+        if star.get("search"):
+            st.caption(f"Detector version: {star['search'].get('detector_version', 'unknown')} · Search input: {star['search'].get('input_flux', 'unknown')}")
+        if manifest.get("config"):
+            st.download_button("Download recorded run configuration", json.dumps(manifest, indent=2),
+                               file_name="run_manifest.json", mime="application/json")
         _figure(plots.periodogram_figure(curve, c))
         st.caption("The first-pass periodogram shows search strength across trial periods. The marker is this candidate’s stored period; later search passes can find other signals.")
         if c.get("notes"):
