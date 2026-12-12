@@ -1,13 +1,26 @@
-"""Accuracy metrics. OWNER: D. SCAFFOLD STUB for the aggregation; the small pure
-functions below are real and tested so downstream code has a correct base.
+"""Accuracy metrics and injection recovery. OWNER: D.
+
+Every share is reported with an exact Clopper-Pearson interval. ``ratio`` is
+``k / n``; when ``n == 0`` the value and interval are NaN because nothing was
+measured. No number here is estimated from a model or hard-coded.
 """
 from __future__ import annotations
 
+import logging
 import math
 from datetime import date
 from statistics import NormalDist
 
 import numpy as np
+
+from ..contracts import Candidate
+from .inject import inject_transit
+
+LOG = logging.getLogger(__name__)
+
+SOLAR_CENTRAL_HOURS = 13.0
+PERIOD_REFERENCE_DAYS = 365.0
+DEFAULT_DURATION_FACTOR = 1.0
 
 
 def _wilson(k: int, n: int, alpha: float) -> tuple[float, float]:
@@ -56,38 +69,246 @@ def _records(truth) -> list[dict]:
 
 def _metric(k: int, n: int) -> dict:
     lo, hi = clopper_pearson(k, n)
-    return {"k": int(k), "n": int(n), "value": (k / n) if n else float("nan"),
-            "ci": [lo, hi]}
+    return {
+        "k": int(k),
+        "n": int(n),
+        "value": (float(k) / float(n)) if n else float("nan"),
+        "ci": [lo, hi],
+    }
+
+
+def _null_threshold(null_sde, far: float) -> tuple[np.ndarray, float]:
+    values = np.asarray([] if null_sde is None else list(null_sde), dtype=float).ravel()
+    values = values[np.isfinite(values)]
+    if values.size == 0:
+        return values, float("nan")
+    return values, float(np.quantile(values, 1.0 - float(far)))
+
+
+def _candidates(results_by_star, star_id) -> list:
+    return list(results_by_star.get(star_id, []) or [])
+
+
+def _above(candidate, threshold: float) -> bool:
+    return np.isfinite(threshold) and np.isfinite(candidate.sde) \
+        and float(candidate.sde) >= float(threshold)
+
+
+def _confidence(candidate) -> float:
+    value = float(candidate.confidence)
+    return value if np.isfinite(value) else -np.inf
+
+
+def _rank(candidate) -> tuple:
+    rank = int(candidate.rank) if getattr(candidate, "rank", 0) else 10 ** 9
+    return rank, -_confidence(candidate), -float(candidate.sde)
+
+
+def _span(candidate) -> float:
+    period = float(candidate.period)
+    n_transits = int(candidate.n_transits)
+    if np.isfinite(period) and period > 0.0 and n_transits > 0:
+        return period * n_transits
+    return float("nan")
+
+
+def _matches_planet(row: dict, candidate) -> bool:
+    true_period = float(row.get("period", float("nan")))
+    duration = float(row.get("duration", float("nan")))
+    return is_recovered(candidate.period, true_period, duration, _span(candidate))
+
+
+def _detector(results_by_star) -> str:
+    counts: dict[str, int] = {}
+    for candidates in results_by_star.values():
+        for candidate in candidates or []:
+            name = str(getattr(candidate, "detector", "") or "")
+            if name:
+                counts[name] = counts.get(name, 0) + 1
+    if not counts:
+        return "unknown"
+    return max(counts, key=counts.get)
 
 
 def evaluate_accuracy(truth, results_by_star, null_sde, far=0.01) -> dict:
-    """STUB aggregation: schema-correct but unmeasured. Real version is D's job."""
+    """Measure recall, precision, period accuracy, EB rejection and quiet alarms.
+
+    ``results_by_star`` maps a truth ``star_id`` to a list of candidates. Recovery
+    compares each candidate period with the true period, allowing the 0.5x, 2x and
+    3x aliases; the timing tolerance follows :func:`is_recovered` and uses the
+    candidate's own ``n_transits * period`` as the observed span.
+    """
     rows = _records(truth)
+    nulls, threshold = _null_threshold(null_sde, far)
     labels = [row.get("label") for row in rows]
-    nulls = np.asarray(list(null_sde or []), dtype=float)
-    nulls = nulls[np.isfinite(nulls)]
-    threshold = (float(np.quantile(nulls, 1.0 - float(far)))
-                 if nulls.size else float("nan"))
-    empty = _metric(0, 0)
+    row_by_star = {row.get("star_id"): row for row in rows}
+
+    recovered_best = []
+    for row in rows:
+        if row.get("label") != "planet":
+            continue
+        candidates = _candidates(results_by_star, row.get("star_id"))
+        recovered = [candidate for candidate in candidates
+                     if _above(candidate, threshold) and _matches_planet(row, candidate)]
+        if recovered:
+            recovered_best.append(max(recovered, key=_confidence))
+
+    n_planets = labels.count("planet")
+    recall = _metric(len(recovered_best), n_planets)
+
+    period_hits = 0
+    for candidate in recovered_best:
+        row = row_by_star.get(candidate.star_id)
+        true_period = float(row.get("period", float("nan"))) if row else float("nan")
+        if np.isfinite(true_period) and true_period > 0.0:
+            if abs(float(candidate.period) - true_period) / true_period <= 0.01:
+                period_hits += 1
+    period_accuracy = _metric(period_hits, len(recovered_best))
+
+    ranked = []
+    for row in rows:
+        for candidate in _candidates(results_by_star, row.get("star_id")):
+            ranked.append((row, candidate))
+    ranked.sort(key=lambda item: _confidence(item[1]), reverse=True)
+    precision_at = {}
+    for n_top in (10, 20):
+        top = ranked[:n_top]
+        hits = sum(1 for row, candidate in top
+                   if row.get("label") == "planet" and _matches_planet(row, candidate))
+        precision_at[str(n_top)] = _metric(hits, len(top))
+
+    eb_rejected = 0
+    for row in rows:
+        if row.get("label") != "eclipsing_binary_fp":
+            continue
+        candidates = _candidates(results_by_star, row.get("star_id"))
+        above = [candidate for candidate in candidates if _above(candidate, threshold)]
+        if not above:
+            eb_rejected += 1
+        else:
+            top = max(above, key=_confidence)
+            if str(top.tier) == "likely_fp":
+                eb_rejected += 1
+
+    quiet_false_alarm = 0
+    for row in rows:
+        if row.get("label") != "quiet":
+            continue
+        candidates = _candidates(results_by_star, row.get("star_id"))
+        if any(_above(candidate, threshold) for candidate in candidates):
+            quiet_false_alarm += 1
+
     return {
-        "n_planets": labels.count("planet"),
+        "n_planets": n_planets,
         "n_eb": labels.count("eclipsing_binary_fp"),
         "n_quiet": labels.count("quiet"),
         "n_null": int(nulls.size),
         "far": float(far),
         "sde_threshold": threshold,
-        "detector": "unknown",
+        "detector": _detector(results_by_star),
         "generated": date.today().isoformat(),
-        "recall": empty,
-        "precision_at": {"10": empty, "20": empty},
-        "period_accuracy": empty,
-        "eb_rejected": empty,
-        "quiet_false_alarm": empty,
-        "stub": True,
+        "recall": recall,
+        "precision_at": precision_at,
+        "period_accuracy": period_accuracy,
+        "eb_rejected": _metric(eb_rejected, labels.count("eclipsing_binary_fp")),
+        "quiet_false_alarm": _metric(quiet_false_alarm, labels.count("quiet")),
     }
+
+
+def _solar_duration(period: float, factor: float) -> float:
+    return (2.0 * (SOLAR_CENTRAL_HOURS / 24.0)
+            * (float(period) / PERIOD_REFERENCE_DAYS) ** (1.0 / 3.0) * float(factor))
+
+
+def _one_injection(task: dict) -> dict | None:
+    try:
+        from ..data.loader import load_star
+
+        cache_dir = task["cache_dir"]
+        lc = load_star(task["star_id"], task["mission"], cache_dir=cache_dir)
+        span = float(lc.time.max() - lc.time.min())
+        t0 = float(lc.time.min() + task["rng_epoch"] * task["period"])
+        injected = inject_transit(lc, task["period"], t0, task["depth"],
+                                  task["duration"], task["exposure_days"])
+        result = task["pipeline_fn"](injected)
+        candidates = list(getattr(result, "candidates", []) or [])
+        best = max(candidates, key=lambda c: float(c.sde)
+                   if np.isfinite(c.sde) else -np.inf) if candidates else None
+        return {
+            "star_id": task["star_id"],
+            "period": float(task["period"]),
+            "depth": float(task["depth"]),
+            "duration": float(task["duration"]),
+            "snr": float(best.snr) if best is not None else float("nan"),
+            "recovered": bool(best is not None and is_recovered(
+                best.period, task["period"], task["duration"], span)),
+            "sde": float(best.sde) if best is not None else float("nan"),
+            "cand_period": float(best.period) if best is not None else float("nan"),
+            "cand_depth": float(best.depth) if best is not None else float("nan"),
+            "seed": int(task["seed"]),
+        }
+    except Exception as exc:  # noqa: BLE001 - one failed injection must not stop the run
+        LOG.warning("injection failed for %s: %s", task.get("star_id"), exc)
+        return None
 
 
 def injection_recovery(star_ids, mission, grid, pipeline_fn, n_per_cell=3, seed=0,
                        n_jobs=1, cache_dir="data/cache"):
-    """STUB: empty list. Real version returns a DataFrame of recovery rows."""
-    return []
+    """Inject seeded transits on a period/depth grid and record what the pipeline found.
+
+    ``period`` and ``depth`` in the returned rows are the *injected* values, so the
+    dashboard's recovery map is honest; ``cand_period``/``cand_depth`` keep the best
+    candidate. ``duration_factor`` defaults to 1.0 times the 2 x 13 h solar-density
+    central-transit duration. One failed star is logged and skipped.
+    """
+    import pandas as pd
+
+    star_ids = [str(star) for star in (star_ids or [])]
+    if not star_ids:
+        return pd.DataFrame(columns=["star_id", "period", "depth", "duration", "snr",
+                                     "recovered", "sde", "cand_period", "cand_depth",
+                                     "seed"])
+    periods = [float(value) for value in grid.get("period", [])]
+    depths = [float(value) for value in grid.get("depth", [])]
+    factors = [float(value) for value in
+               grid.get("duration_factor", [DEFAULT_DURATION_FACTOR])]
+    rng = np.random.default_rng(int(seed))
+
+    tasks = []
+    index = 0
+    for period in periods:
+        if not np.isfinite(period) or period <= 0.0:
+            continue
+        for depth in depths:
+            if not np.isfinite(depth) or depth <= 0.0:
+                continue
+            for factor in factors:
+                duration = _solar_duration(period, factor)
+                if not np.isfinite(duration) or duration <= 0.0:
+                    continue
+                for _ in range(int(n_per_cell)):
+                    tasks.append({
+                        "star_id": star_ids[index % len(star_ids)],
+                        "mission": mission,
+                        "period": period,
+                        "depth": depth,
+                        "duration": duration,
+                        "exposure_days": None,
+                        "rng_epoch": float(rng.random()),
+                        "pipeline_fn": pipeline_fn,
+                        "cache_dir": cache_dir,
+                        "seed": int(seed),
+                    })
+                    index += 1
+
+    if int(n_jobs) == 1 or len(tasks) <= 1:
+        rows = [_one_injection(task) for task in tasks]
+    else:
+        from joblib import Parallel, delayed
+
+        rows = Parallel(n_jobs=int(n_jobs))(
+            delayed(_one_injection)(task) for task in tasks)
+    rows = [row for row in rows if row is not None]
+    columns = ["star_id", "period", "depth", "duration", "snr", "recovered", "sde",
+               "cand_period", "cand_depth", "seed"]
+    return pd.DataFrame(rows, columns=columns)

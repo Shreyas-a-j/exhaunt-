@@ -17,5 +17,22 @@ Do not edit the other owner's file. Keep each entry short:
 
 ## Measured facts
 
-Record install results, timings and API field names here when the prompt asks for them
-(measured only, with the command).
+- `python -m pytest tests/validate -q` -> 32 passed (the `network` test is deselected).
+- `python -m pytest -q` -> 123 passed with the upstream loader/cleaner installed.
+- `tests/validate/conftest.py` monkeypatches `starforge.data.loader.load_star` to the
+  committed fixture, so owner D's tests never need a cache or the network.
+- `python -m starforge.validate.run_validation --offline --out <tmp> --n-planets 1
+  --n-eb 1 --n-quiet 1 --n-null 2 --n-injection-per-cell 1` wrote `accuracy.json`,
+  `null_table.parquet` and `injection_recovery.parquet`; pipeline time was 0.00 s per
+  star because the loader/detector are still the scaffold stubs.
+- NASA Exoplanet Archive field units measured from the TAP result: `koi_depth` is ppm,
+  `koi_duration` is hours, `koi_time0bk` is BKJD, and `koi_fpflag_ss` is the stellar-
+  eclipse false-positive flag. Astropy returns these as Quantity objects, so
+  `truth._float_or_nan` reads `.value` before converting.
+- `pip install batman-package` fails to build a wheel on this local Python 3.14. CI pins
+  Python 3.11 and installs the pinned package; `inject.py` falls back to a smooth
+  trapezoid only when the batman import fails, and records which model it used in
+  `meta["injection_model"]`.
+- `starforge/validate/seed_truth.csv` rows were selected from the Exoplanet Archive
+  `cumulative` and `keplerstellar` tables. The KIC ids were not independently
+  cross-checked against MAST in this local session.
