@@ -60,6 +60,16 @@ def test_low_power_abstains():
     assert "power" in verdict.notes["reason"]
 
 
+def test_lost_alternative_signals_count_as_power_failures():
+    frame = controls()
+    alts = frame.index[frame['kind'] == 'alt']
+    frame.loc[alts[:90], 'signal_lost'] = True
+    verdict = decide(profile(), frame, 10.)
+    assert verdict.power == pytest.approx(.1)
+    assert verdict.notes['n_power_rows'] == 100
+    assert verdict.label == 'abstain'
+
+
 def test_fewer_than_100_null_rows_abstains():
     verdict = decide(profile(), controls(n_null_cal=20, n_null_test=20), 10.0)
     assert verdict.label == "abstain"
@@ -123,9 +133,15 @@ def test_profile_without_dp_zero_abstains():
     frame = pd.DataFrame({"dP": [0.01, 0.02], "loglike": [1.0, 2.0],
                           "signal_lost": [False, False]})
     verdict = decide(frame, controls(), 10.0)
-    # smallest |dP| is used as the reference, so this still computes a valid lambda
-    assert verdict.lam == pytest.approx(2.0 * (2.0 - 1.0))
-    assert verdict.label == "differential_supported"
+    assert verdict.label == "abstain"
+    assert 'dP = 0' in verdict.notes['reason']
+
+
+def test_held_out_nulls_cannot_replace_missing_calibration_sample():
+    frame = controls(n_null_cal=0)
+    verdict = decide(profile(), frame, 10.)
+    assert verdict.label == 'abstain'
+    assert verdict.notes['n_threshold_rows'] == 0
 
 
 def test_accepts_list_of_row_dicts():

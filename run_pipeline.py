@@ -42,7 +42,7 @@ def read_star_list(path) -> list[str]:
     return [line.strip() for line in lines if line.strip() and not line.lstrip().startswith("#")]
 
 
-def load_null_sde(path):
+def load_null_sde(path, detector=None):
     if not path:
         return []
     path = Path(path)
@@ -53,8 +53,13 @@ def load_null_sde(path):
         import pandas as pd
 
         frame = pd.read_parquet(path)
+        if detector is not None:
+            if "detector" not in frame:
+                print("[warn] null table has no detector provenance; FAP remains uncalibrated")
+                return []
+            frame = frame[frame["detector"] == detector]
         column = "sde_top" if "sde_top" in frame else frame.columns[0]
-        return [float(x) for x in frame[column].dropna().tolist()]
+        return [float(x) for x in frame[column].dropna().tolist() if np.isfinite(float(x))]
     except Exception as exc:  # noqa: BLE001 - a bad null table must not kill the run
         print(f"[warn] could not read null table {path}: {exc}")
         return []
@@ -143,7 +148,8 @@ def run(stars, mission="kepler", out=DEFAULT_OUT, detector="auto", n_jobs=1,
         "mission": mission,
         "detector_requested": detector,
         "offline": bool(offline),
-        "null_rows": len(null_sde),
+        "null_source_rows": len(null_sde),
+        "null_rows": 0,
         "n_stars_requested": len(stars),
         "stars": [],
         "failures": [],
@@ -156,7 +162,11 @@ def run(stars, mission="kepler", out=DEFAULT_OUT, detector="auto", n_jobs=1,
             from starforge.data.loader import load_star
 
             lc = load_star(star_id, mission, author=author, offline=offline)
-            result = process_star(lc, cfg, null_sde=null_sde or None)
+            result = process_star(lc, cfg, null_sde=None)
+            from starforge.rank.score import score_and_rank
+            matching_null = load_null_sde(null_path, result.search.detector_used)
+            result.candidates = score_and_rank(result.candidates, matching_null)
+            manifest["null_rows"] = max(manifest["null_rows"], len(matching_null))
             npz_path = out / "stars" / f"{slugify(star_id)}.npz"
             _write_star(npz_path, result, lc)
             all_candidates.extend(result.candidates)
@@ -165,6 +175,9 @@ def run(stars, mission="kepler", out=DEFAULT_OUT, detector="auto", n_jobs=1,
                 "star_id": star_id,
                 "candidates": len(result.candidates),
                 "detector_used": result.search.detector_used,
+                "null_rows": len(matching_null),
+                "source": {key: lc.meta.get(key) for key in
+                           ("author", "product", "download_date", "flux_err_source")},
                 "seconds": round(elapsed, 3),
                 "npz": str(npz_path.relative_to(out)),
             })
@@ -215,10 +228,10 @@ def main(argv=None) -> int:
     if not stars:
         print(f"error: no star ids in {args.stars}", file=sys.stderr)
         return 2
-    run(stars, mission=args.mission, out=args.out, detector=args.detector,
+    result = run(stars, mission=args.mission, out=args.out, detector=args.detector,
         n_jobs=args.n_jobs, author=args.author, offline=args.offline,
         null_path=args.null)
-    return 0
+    return 0 if result["manifest"]["stars"] else 1
 
 
 if __name__ == "__main__":
