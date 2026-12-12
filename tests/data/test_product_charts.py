@@ -66,3 +66,12 @@ def test_legacy_curve_does_not_claim_to_show_original_dropped_points(monkeypatch
     assert not at.exception
     assert any('older result did not save original' in i.value for i in at.info)
     assert not any(h.value=='1 · Input — all measurements' for h in at.subheader)
+
+
+def test_null_histogram_uses_named_statistic_instead_of_legacy_sde():
+    table = pd.DataFrame({'sde_top':[100.,200.], 'statistic_top':[4.,8.],
+                          'split':['calibration','test']})
+    spec=charts.null_histogram(table,7.)
+    assert [row['statistic'] for row in spec['layer'][0]['data']['values']]==[4.,8.]
+    assert spec['layer'][0]['encoding']['x']['field']=='statistic'
+    assert spec['layer'][1]['data']['values']==[{'threshold':7.}]

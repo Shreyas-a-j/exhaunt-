@@ -391,6 +391,7 @@ def page_accuracy():
         ("quiet_false_alarm", "Quiet-star false alarms", "Quiet stars with a detection above the null threshold; lower is better."),
     ]
     for key, title, meaning in [
+        ("period_search_recovery", "Known-planet periods found", "Matching periods before false-alarm acceptance. A found period can still fail the acceptance gate."),
         ("exact_recovery", "Exact-period recovery", "Planets with an exact-period recovery under the accumulated-drift rule."),
         ("harmonic_recovery", "Harmonic-only recovery", "Planets recovered only at an allowed alias; no exact-period recovery passed."),
         ("held_out_false_alarm", "Held-out null false alarms", "Independent test trials exceeding the calibration threshold.")]:
@@ -420,7 +421,9 @@ def page_accuracy():
     st.caption("Intervals express sampling uncertainty. This small benchmark does not establish performance across all stars; quiet stars can contain undetected planets.")
     with st.expander("Validation setup & injection recovery"):
         st.write(f"Detector: {accuracy.get('detector', '—')} · Null trials: {accuracy.get('n_null', '—')} · Recorded: {accuracy.get('generated', '—')}")
-        st.caption(f"SDE threshold: {_f(accuracy.get('sde_threshold'), 2)} · Requested false-alarm rate: {_pct(accuracy.get('far'))}")
+        st.caption(f"Calibration statistic: {accuracy.get('statistic_name', 'legacy SDE')} · Threshold: {_f(accuracy.get('statistic_threshold',accuracy.get('sde_threshold')), 2)} · Requested false-alarm rate: {_pct(accuracy.get('far'))}")
+        if accuracy.get('statistic_name') == 'bls_residual_scaled_depth_snr':
+            st.caption('BLS is calibrated on transit-depth SNR with a robust residual-noise floor. Its SDE-like value is a spectrum-shape diagnostic and does not set acceptance.')
         if calibration:
             st.write(f"Calibration trials: {calibration.get('n_calibration', '—')} · Held-out trials: {calibration.get('n_test', '—')} · Minimum resolvable FAP: {_pct(calibration.get('minimum_resolvable_fap'))}")
             st.caption(calibration.get('threshold_reuse', ''))
