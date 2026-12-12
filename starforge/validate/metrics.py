@@ -100,8 +100,12 @@ def _confidence(candidate) -> float:
 
 
 def _rank(candidate) -> tuple:
-    rank = int(candidate.rank) if getattr(candidate, "rank", 0) else 10 ** 9
-    return rank, -_confidence(candidate), -float(candidate.sde)
+    """Confidence first, finite SDE second; stable identifiers resolve exact ties."""
+    sde = float(candidate.sde)
+    period, t0 = float(candidate.period), float(candidate.t0)
+    return (_confidence(candidate), sde if np.isfinite(sde) else -np.inf,
+            str(candidate.star_id), period if np.isfinite(period) else -np.inf,
+            t0 if np.isfinite(t0) else -np.inf, str(candidate.tier))
 
 
 def _span(candidate) -> float:
@@ -151,7 +155,7 @@ def evaluate_accuracy(truth, results_by_star, null_sde, far=0.01) -> dict:
         recovered = [candidate for candidate in candidates
                      if _above(candidate, threshold) and _matches_planet(row, candidate)]
         if recovered:
-            recovered_best.append(max(recovered, key=_confidence))
+            recovered_best.append(max(recovered, key=_rank))
 
     n_planets = labels.count("planet")
     recall = _metric(len(recovered_best), n_planets)
@@ -169,7 +173,7 @@ def evaluate_accuracy(truth, results_by_star, null_sde, far=0.01) -> dict:
     for row in rows:
         for candidate in _candidates(results_by_star, row.get("star_id")):
             ranked.append((row, candidate))
-    ranked.sort(key=lambda item: _confidence(item[1]), reverse=True)
+    ranked.sort(key=lambda item: _rank(item[1]), reverse=True)
     precision_at = {}
     for n_top in (10, 20):
         top = ranked[:n_top]
@@ -186,7 +190,7 @@ def evaluate_accuracy(truth, results_by_star, null_sde, far=0.01) -> dict:
         if not above:
             eb_rejected += 1
         else:
-            top = max(above, key=_confidence)
+            top = max(above, key=_rank)
             if str(top.tier) == "likely_fp":
                 eb_rejected += 1
 

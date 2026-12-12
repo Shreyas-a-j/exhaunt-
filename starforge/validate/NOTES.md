@@ -15,7 +15,7 @@ Do not edit the other owner's file. Keep each entry short:
 |---|---|---|---|
 |  |  |  |  |
 
-## Measured facts
+## Earlier checks (historical)
 
 - `python -m pytest tests/validate -q` -> 35 passed, 1 deselected (the `network` test).
 - `python -m pytest -q` -> 126 passed, 1 skipped (`streamlit` is not installed for B's
@@ -33,10 +33,58 @@ Do not edit the other owner's file. Keep each entry short:
   `koi_duration` is hours, `koi_time0bk` is BKJD, and `koi_fpflag_ss` is the stellar-
   eclipse false-positive flag. Astropy returns these as Quantity objects, so
   `truth._float_or_nan` reads `.value` before converting.
-- `pip install batman-package` fails to build a wheel on this local Python 3.14. CI pins
-  Python 3.11 and installs the pinned package; `inject.py` falls back to a smooth
-  trapezoid only when the batman import fails, and records which model it used in
-  `meta["injection_model"]`.
+- An earlier `pip install batman-package` failed to build on local Python 3.14.
+  The current prepared venv imports it successfully; see the Gate G2 check below.
+  `inject.py` retains the smooth-trapezoid fallback when the import fails and records
+  the selected model in `meta["injection_model"]`.
 - `starforge/validate/seed_truth.csv` rows were selected from the Exoplanet Archive
   `cumulative` and `keplerstellar` tables. The KIC ids were not independently
   cross-checked against MAST in this local session.
+
+## Hour 8 / Gate G2 — real artifacts produced
+
+- Environment/cache blocker cleared. Branch `d/validate-fixes` was created from
+  `origin/main` (`14acda9`). Before rebasing onto updated main (`3d55085`), the
+  following command read the five existing cached
+  Kepler light curves offline and wrote readable `results/accuracy.json`,
+  `results/null_table.parquet` and `results/injection_recovery.parquet`:
+
+  ```sh
+  /tmp/sf-venv/bin/python -m starforge.validate.run_validation \
+      --offline --n-planets 5 --n-eb 0 --n-quiet 0 --n-null 5 \
+      --detector bls --out results
+  ```
+
+- Detector: **BLS**. Measured with `/usr/bin/time -f 'wall_seconds: %e'` around that
+  command: **59.29 s** wall. Printed truth-star times: KIC 11904151 **3.35 s**,
+  KIC 6922244 **3.60 s**, KIC 8191672 **2.58 s**, KIC 5780885 **3.78 s**,
+  KIC 10874614 **3.19 s**. TLS was not benchmarked in this session.
+- On the rebased branch, `/tmp/sf-venv/bin/python -m compileall -q starforge dashboard
+  run_pipeline.py run_case_study.py` passed. `/tmp/sf-venv/bin/python -m pytest
+  tests/vet tests/validate tests/integration/test_signatures.py -q` passed all **83**
+  cases in **24.64 s** wall; `/tmp/sf-venv/bin/python -m pytest -q` passed all **187**
+  cases in **335.62 s** wall. Exact output: `results/gate_g2_verification.log`.
+- The null table has five rows; the injection table has nine. Every accuracy metric,
+  including both `precision_at` entries, has `k`, `n`, `value`, `ci`; empty EB/quiet
+  groups carry null values/intervals. Exact scientific outputs remain in the ignored
+  artifacts and `results/gate_g2_validation.log`.
+- With no quiet stars requested, the existing injection fallback uses the cached
+  planet hosts. These injections are not a quiet-star sensitivity measurement.
+- Environment differs from the handoff: the prepared `/tmp/sf-venv` now contains
+  compiled **batman-package 2.5.2**. A direct `inject_transit` check on cached
+  KIC 11904151 printed `injection_model: batman_quadratic`; this BLS run uses that
+  installed injection backend. It is not reported as a smooth-trapezoid run.
+  The check and metric-schema output are in `results/gate_g2_artifact_check.log`.
+- NASA `ps.pl_trandep` is percent: convert to fractional depth with `/100.0`.
+  `cumulative.koi_depth` remains ppm (`/1.0e6`); both duration fields are hours
+  (`/24.0` to days). Source: [NASA PS column definitions](https://exoplanetarchive.ipac.caltech.edu/docs/API_PS_columns.html).
+  Offline query doubles exercise these units and reject non-finite EB durations.
+- Layer 2 was stubbed on the starting main (`14acda9`). During this work, PR #12
+  merged as `8d3bedd` and PR #13 merged as `3d55085`; the final fetch/rebase includes
+  both. Layer 2 now has its real implementation on main. This D task did not merge
+  either PR or run pair controls; no calibrated pair verdict is claimed.
+- Integration blocker resolved by A-owned PR #15 (`4fd1da1`), merged with the
+  repository owner's explicit authorization. The integrator's exact `d/` branch
+  prefix now selects only D's paths; A, B and C paths remain forbidden on that
+  branch. The base-commit ownership table is unchanged. This D branch is rebased
+  onto the CI fix, and PR #14 remains unmerged.

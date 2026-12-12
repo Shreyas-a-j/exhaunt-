@@ -88,7 +88,8 @@ def test_fixture_eclipsing_binary_triggers_odd_even_and_secondary():
     assert result.flags["secondary"]["severity"] == "hard"
 
 
-def test_single_big_event_is_caught_and_is_hard_with_few_transits():
+@pytest.mark.parametrize("n_transits,severity", [(2, "hard"), (3, "hard"), (4, "soft")])
+def test_single_big_event_severity_follows_transit_count(n_transits, severity):
     rng = np.random.default_rng(4)
     time = np.arange(0.0, 40.0, 0.02)
     flux = 1.0 + rng.normal(0.0, 1e-5, time.size)
@@ -100,12 +101,49 @@ def test_single_big_event_is_caught_and_is_hard_with_few_transits():
     result = vet_candidate(
         _clean(lc),
         _candidate(star_id="single", period=5.0, t0=t0, duration=duration,
-                   depth=0.02, snr=50.0, n_transits=2),
+                   depth=0.02, snr=50.0, n_transits=n_transits),
     )
     assert result.flags["single_event"]["flag"] is True
-    assert result.flags["single_event"]["severity"] == "hard"
+    assert result.flags["single_event"]["severity"] == severity
     assert result.flags["single_event"]["value"] > SINGLE_EVENT_FRACTION
-    assert result.flags["few_transits"]["flag"] is True
+    assert result.flags["few_transits"]["flag"] is (n_transits < FEW_TRANSITS_MIN)
+
+
+def test_secondary_before_first_primary_is_not_missed():
+    time = np.arange(0.0, 3.0, 0.01)
+    flux = 1.0 + 1e-5 * np.sin(13.0 * time)
+    flux[np.abs(time - 1.0) < 0.06] -= 0.01
+    lc = LightCurve("early", "kepler", time, flux, np.full(time.size, 1e-5))
+    result = vet_candidate(_clean(lc), _candidate(period=4.0, t0=3.0))
+    assert result.flags["secondary"]["flag"] is True
+    assert result.flags["secondary"]["value"] > SECONDARY_SIGMA
+
+
+@pytest.mark.parametrize("invalid", ["flux", "time", "geometry"])
+def test_invalid_curve_or_geometry_leaves_all_flags_not_evaluated(invalid):
+    clean = _clean(_light_curve("synthetic_lc"))
+    candidate = _candidate()
+    if invalid == "geometry":
+        candidate.duration = float("nan")
+    else:
+        getattr(clean, "flux_flat" if invalid == "flux" else "time")[0] = np.nan
+    result = vet_candidate(clean, candidate)
+    for entry in result.flags.values():
+        assert entry["flag"] is False
+        assert entry["value"] is None and entry["threshold"] is None
+        assert entry["note"] == "not evaluated"
+
+
+def test_zero_baseline_scatter_leaves_photometric_flags_not_evaluated():
+    clean = _clean(_light_curve("synthetic_lc"))
+    clean.flux_flat = np.ones_like(clean.time)
+    phase = (clean.time - 1.2 + 2.5) % 5.0 - 2.5
+    clean.flux_flat[np.abs(phase) < 0.06] -= 0.003
+    result = vet_candidate(clean, _candidate())
+    for name in ("odd_even", "secondary", "single_event", "v_shape"):
+        entry = result.flags[name]
+        assert entry["flag"] is False and entry["note"] == "not evaluated"
+        assert entry["value"] is None and entry["threshold"] is None
 
 
 def test_v_shaped_dip_triggers_the_shape_flag():

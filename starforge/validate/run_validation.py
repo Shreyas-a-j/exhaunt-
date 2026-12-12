@@ -2,8 +2,8 @@
 
     python -m starforge.validate.run_validation --offline --n-jobs 1
 
-Builds the truth set, runs the Layer 1 pipeline on each star, builds the inverted
-null table, measures accuracy with Clopper-Pearson intervals and runs a small
+Builds the truth set and inverted null table, calibrates the Layer 1 pipeline on
+each star, measures accuracy with Clopper-Pearson intervals and runs a small
 injection-recovery grid. Writes ``results/null_table.parquet``,
 ``results/accuracy.json`` and ``results/injection_recovery.parquet``. Accuracy
 numbers are written only to ``accuracy.json``.
@@ -98,27 +98,11 @@ def main(argv=None) -> int:
         return 1
     print(f"truth rows: {len(truth_rows)}")
 
-    results_by_star = {}
+    null_sde = None
     stub_seen = False
-    for row in truth_rows:
-        star_id, mission = str(row["star_id"]), str(row["mission"])
-        started = time.perf_counter()
-        try:
-            lc = load_star(star_id, mission, cache_dir=cache_dir,
-                           offline=bool(args.offline))
-            stub_seen = stub_seen or bool(lc.meta.get("is_stub"))
-            result = process_star(lc, cfg)
-            results_by_star[star_id] = result.candidates
-            elapsed = time.perf_counter() - started
-            print(f"{star_id}: {elapsed:.2f} s, {len(result.candidates)} candidates")
-            if stub_seen:
-                print("WARNING: loader stub detected; this run is a harness smoke test, "
-                      "not a measured accuracy result.")
-        except Exception as exc:  # noqa: BLE001 - one star must not stop the run
-            LOG.warning("pipeline failed for %s: %s", star_id, exc)
 
     def pipeline_fn(lc):
-        return process_star(lc, cfg)
+        return process_star(lc, cfg, null_sde=null_sde)
 
     mission = str(truth_rows[0]["mission"])
     null_groups: dict[str, list[str]] = {}
@@ -138,15 +122,38 @@ def main(argv=None) -> int:
                                           cache_dir=cache_dir, n_jobs=args.n_jobs)
     null_sde = (null_table["sde_top"].to_numpy()
                 if len(null_table) and "sde_top" in null_table else [])
+
+    results_by_star = {}
+    for row in truth_rows:
+        star_id, star_mission = str(row["star_id"]), str(row["mission"])
+        started = time.perf_counter()
+        try:
+            lc = load_star(star_id, star_mission, cache_dir=cache_dir,
+                           offline=bool(args.offline))
+            if lc.meta.get("is_stub") and not stub_seen:
+                stub_seen = True
+                print("WARNING: loader stub detected; this run is a harness smoke test, "
+                      "not a measured accuracy result.")
+            result = pipeline_fn(lc)
+            results_by_star[star_id] = result.candidates
+            elapsed = time.perf_counter() - started
+            print(f"{star_id}: {elapsed:.2f} s, {len(result.candidates)} candidates")
+        except Exception as exc:  # noqa: BLE001 - one star must not stop the run
+            LOG.warning("pipeline failed for %s: %s", star_id, exc)
     accuracy = evaluate_accuracy(truth, results_by_star, null_sde, far=cfg.far)
 
-    quiet_ids = [str(row["star_id"]) for row in truth_rows
-                 if row.get("label") == "quiet"] or [str(row["star_id"]) for row in truth_rows]
+    import pandas as pd
+
+    injection_rows = [row for row in truth_rows if row.get("label") == "quiet"] or truth_rows
+    injection_groups: dict[str, list[str]] = {}
+    for row in injection_rows:
+        injection_groups.setdefault(str(row["mission"]), []).append(str(row["star_id"]))
     with force_offline(bool(args.offline)):
-        recovery = injection_recovery(
-            quiet_ids, mission, INJECTION_GRID, pipeline_fn,
-            n_per_cell=int(args.n_injection_per_cell), seed=int(args.seed),
-            n_jobs=int(args.n_jobs), cache_dir=cache_dir)
+        recovery = pd.concat([
+            injection_recovery(ids, injection_mission, INJECTION_GRID, pipeline_fn,
+                               n_per_cell=int(args.n_injection_per_cell), seed=int(args.seed),
+                               n_jobs=int(args.n_jobs), cache_dir=cache_dir)
+            for injection_mission, ids in injection_groups.items()], ignore_index=True)
 
     null_table.to_parquet(out / "null_table.parquet", index=False)
     (out / "accuracy.json").write_text(

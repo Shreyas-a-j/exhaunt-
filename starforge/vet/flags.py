@@ -41,12 +41,12 @@ MIN_BASELINE_POINTS = 2
 MIN_TRANSITS_PER_PARITY = 2   # odd/even is not evaluated below this
 
 
-def _not_evaluated(name: str, threshold, severity: str | None = None) -> dict:
+def _not_evaluated(name: str, severity: str | None = None) -> dict:
     return {
         "flag": False,
         "severity": severity or ("hard" if name in HARD_FLAGS else "soft"),
         "value": None,
-        "threshold": float(threshold) if threshold is not None else None,
+        "threshold": None,
         "note": "not evaluated",
     }
 
@@ -122,15 +122,15 @@ def _odd_even_flag(time, flux, cand):
     odd = [(depth, sigma) for index, depth, sigma, _n in stats if index % 2 != 0]
     even = [(depth, sigma) for index, depth, sigma, _n in stats if index % 2 == 0]
     if len(odd) < MIN_TRANSITS_PER_PARITY or len(even) < MIN_TRANSITS_PER_PARITY:
-        return _not_evaluated("odd_even", ODD_EVEN_SIGMA)
+        return _not_evaluated("odd_even")
     odd_fit = _weighted_mean([d for d, _ in odd], [s for _, s in odd])
     even_fit = _weighted_mean([d for d, _ in even], [s for _, s in even])
     if odd_fit is None or even_fit is None:
-        return _not_evaluated("odd_even", ODD_EVEN_SIGMA)
+        return _not_evaluated("odd_even")
     difference = odd_fit[0] - even_fit[0]
     combined = math.sqrt(odd_fit[1] ** 2 + even_fit[1] ** 2)
     if combined <= 0.0 or not np.isfinite(combined):
-        return _not_evaluated("odd_even", ODD_EVEN_SIGMA)
+        return _not_evaluated("odd_even")
     significance = abs(difference) / combined
     return _entry(
         "odd_even", significance, ODD_EVEN_SIGMA,
@@ -142,20 +142,20 @@ def _odd_even_flag(time, flux, cand):
 
 def _secondary_flag(time, flux, cand):
     stats = []
-    for index, centre in _transit_epochs(time, cand.period, cand.t0, cand.duration):
-        secondary_centre = centre + 0.5 * float(cand.period)
-        window = _window_stats(time, flux, secondary_centre, cand.duration)
+    for index, centre in _transit_epochs(
+            time, cand.period, cand.t0 + 0.5 * cand.period, cand.duration):
+        window = _window_stats(time, flux, centre, cand.duration)
         if window is not None:
             stats.append((index, *window))
     if not stats:
-        return _not_evaluated("secondary", SECONDARY_SIGMA)
+        return _not_evaluated("secondary")
     fit = _weighted_mean([depth for _i, depth, _s, _n in stats],
                          [sigma for _i, _d, sigma, _n in stats])
     if fit is None:
-        return _not_evaluated("secondary", SECONDARY_SIGMA)
+        return _not_evaluated("secondary")
     depth, sigma = fit
     if sigma <= 0.0 or not np.isfinite(sigma):
-        return _not_evaluated("secondary", SECONDARY_SIGMA)
+        return _not_evaluated("secondary")
     significance = depth / sigma
     return _entry(
         "secondary", significance, SECONDARY_SIGMA,
@@ -176,13 +176,16 @@ def _v_shape_flag(time, flux, cand):
     n_whole = int(np.count_nonzero(whole))
     n_central = int(np.count_nonzero(central))
     n_base = int(np.count_nonzero(baseline))
-    if min(n_whole, n_central, n_base) == 0:
-        return _not_evaluated("v_shape", V_SHAPE_RATIO)
+    if min(n_whole, n_central) == 0 or n_base < MIN_BASELINE_POINTS:
+        return _not_evaluated("v_shape")
+    scatter = float(np.std(flux[baseline], ddof=1))
+    if not np.isfinite(scatter) or scatter <= 0.0:
+        return _not_evaluated("v_shape")
     level = float(np.mean(flux[baseline]))
     depth_whole = level - float(np.mean(flux[whole]))
     depth_central = level - float(np.mean(flux[central]))
     if depth_whole <= 0.0 or not np.isfinite(depth_whole):
-        return _not_evaluated("v_shape", V_SHAPE_RATIO)
+        return _not_evaluated("v_shape")
     ratio = depth_central / depth_whole
     return _entry(
         "v_shape", ratio, V_SHAPE_RATIO, ratio > V_SHAPE_RATIO,
@@ -193,7 +196,7 @@ def _v_shape_flag(time, flux, cand):
 
 def _duration_flag(cand):
     if not _finite(cand.period, cand.duration) or cand.period <= 0.0:
-        return _not_evaluated("duration", None)
+        return _not_evaluated("duration")
     limit = (DURATION_FACTOR * (SOLAR_CENTRAL_HOURS / 24.0)
              * (float(cand.period) / PERIOD_REFERENCE_DAYS) ** (1.0 / 3.0))
     return _entry(
@@ -204,7 +207,7 @@ def _duration_flag(cand):
 
 def _snr_low_flag(cand):
     if not np.isfinite(float(cand.snr)):
-        return _not_evaluated("snr_low", SNR_MIN)
+        return _not_evaluated("snr_low")
     return _entry(
         "snr_low", float(cand.snr), SNR_MIN, float(cand.snr) < SNR_MIN,
         "candidate signal-to-noise ratio",
@@ -214,12 +217,12 @@ def _snr_low_flag(cand):
 def _single_event_flag(time, flux, cand):
     stats = _primary_stats(time, flux, cand)
     if not stats:
-        return _not_evaluated("single_event", SINGLE_EVENT_FRACTION)
+        return _not_evaluated("single_event")
     power = np.asarray([(depth / sigma) ** 2 for _i, depth, sigma, _n in stats],
                        dtype=float)
     total = float(power.sum())
     if not np.isfinite(total) or total <= 0.0:
-        return _not_evaluated("single_event", SINGLE_EVENT_FRACTION)
+        return _not_evaluated("single_event")
     fraction = float(power.max() / total)
     severity = "hard" if int(cand.n_transits) <= FEW_TRANSITS_MIN else "soft"
     return _entry(
@@ -247,7 +250,8 @@ def vet_candidate(clean, cand) -> Candidate:
 
     time = np.asarray(clean.time, dtype=float)
     flux = np.asarray(clean.flux_flat, dtype=float)
-    valid_curve = time.size > 1 and flux.size == time.size and np.all(np.isfinite(flux))
+    valid_curve = (time.size > 1 and flux.shape == time.shape
+                   and np.all(np.isfinite(time)) and np.all(np.isfinite(flux)))
     valid_geometry = valid_curve and _finite(out.period, out.t0, out.duration) \
         and out.period > 0.0 and out.duration > 0.0
 
@@ -256,15 +260,15 @@ def vet_candidate(clean, cand) -> Candidate:
         flags["secondary"] = _secondary_flag(time, flux, out)
         flags["v_shape"] = _v_shape_flag(time, flux, out)
         flags["single_event"] = _single_event_flag(time, flux, out)
+        flags["duration"] = _duration_flag(out)
+        flags["snr_low"] = _snr_low_flag(out)
+        flags["few_transits"] = _few_transits_flag(out)
     else:
-        flags["odd_even"] = _not_evaluated("odd_even", ODD_EVEN_SIGMA)
-        flags["secondary"] = _not_evaluated("secondary", SECONDARY_SIGMA)
-        flags["v_shape"] = _not_evaluated("v_shape", V_SHAPE_RATIO)
-        flags["single_event"] = _not_evaluated("single_event", SINGLE_EVENT_FRACTION)
-
-    flags["duration"] = _duration_flag(out)
-    flags["snr_low"] = _snr_low_flag(out)
-    flags["few_transits"] = _few_transits_flag(out)
+        for name in FLAG_NAMES:
+            if name != "harmonic":
+                severity = ("hard" if int(out.n_transits) <= FEW_TRANSITS_MIN else "soft") \
+                    if name == "single_event" else None
+                flags[name] = _not_evaluated(name, severity=severity)
 
     # Keep the contract's flag order and never drop a name A may already have set.
     out.flags = {name: flags[name] for name in FLAG_NAMES if name in flags}

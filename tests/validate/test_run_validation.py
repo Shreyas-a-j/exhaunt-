@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
+import numpy as np
 import pandas as pd
 
 from starforge.validate.run_validation import force_offline, main, parse_args
@@ -94,3 +96,53 @@ def test_cli_writes_accuracy_and_null_outputs_offline(tmp_path, fixture_loader):
 
     recovery = pd.read_parquet(out / "injection_recovery.parquet")
     assert {"period", "depth", "recovered"}.issubset(recovery.columns)
+
+
+def test_cli_calibrates_after_nulls_groups_injection_missions_and_warns_once(
+        tmp_path, fixture_loader, monkeypatch, capsys):
+    from starforge import pipeline
+    from starforge.contracts import Candidate
+    from starforge.validate import metrics, null, truth
+
+    rows = pd.DataFrame([
+        dict(star_id="planet", mission="kepler", label="planet", period=5.0,
+             duration=0.12),
+        dict(star_id="quiet-k2", mission="k2", label="quiet"),
+        dict(star_id="quiet-tess", mission="tess", label="quiet"),
+    ])
+    monkeypatch.setattr(truth, "build_truth_set", lambda **kw: rows)
+    events = []
+
+    def process(lc, cfg, null_sde=None):
+        if lc.meta.get("null_mode"):
+            events.append("null")
+            assert null_sde is None
+        else:
+            events.append("candidate")
+            np.testing.assert_array_equal(null_sde, [11.0, 12.0])
+        return SimpleNamespace(candidates=[Candidate(lc.star_id, sde=11.0,
+                                                    detector="bls")])
+
+    def build_null(ids, mission, pipeline_fn, **kwargs):
+        for star in ids:
+            lc = fixture_loader(star, mission)
+            lc.meta["null_mode"] = "inverted"
+            pipeline_fn(lc)
+        return pd.DataFrame({"sde_top": [11.0 if mission == "k2" else 12.0]})
+
+    injection_calls = []
+
+    def inject(ids, mission, grid, pipeline_fn, **kwargs):
+        injection_calls.append((ids, mission))
+        pipeline_fn(fixture_loader(ids[0], mission))
+        return pd.DataFrame({"recovered": [False]})
+
+    monkeypatch.setattr(pipeline, "process_star", process)
+    monkeypatch.setattr(null, "build_null_table", build_null)
+    monkeypatch.setattr(metrics, "injection_recovery", inject)
+    assert main(["--offline", "--out", str(tmp_path), "--n-null", "2"]) == 0
+    assert events == ["null"] * 2 + ["candidate"] * 5
+    assert injection_calls == [(["quiet-k2"], "k2"), (["quiet-tess"], "tess")]
+    output = capsys.readouterr().out
+    assert output.count(", 1 candidates") == 3
+    assert output.count("WARNING: loader stub detected") == 1
