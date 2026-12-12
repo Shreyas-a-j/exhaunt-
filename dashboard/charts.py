@@ -44,7 +44,7 @@ def signal(curve, stage):
         missing = frame[np.isfinite(frame.time)&~np.isfinite(frame.flux)].copy()
         marks.append({'data':{'values':values(missing)},'mark':{'type':'tick','color':'#8993a3','size':10},
                       'encoding':{'x':enc['x'],'y':{'datum':1.},'tooltip':{'value':'Invalid brightness · axis marker only'}}})
-    if stage == 'screened':
+    if stage == 'screened' and 'trend' in curve:
         trend = pd.DataFrame({'time':curve['time'],'flux':curve.get('trend',np.ones(len(curve['time'])))})
         marks.append({'data':{'values':values(trend)},'mark':{'type':'line','color':'#d48a24','strokeWidth':2,'clip':True},
                       'encoding':{'x':enc['x'],'y':enc['y'],'tooltip':[{'field':'time'},{'field':'flux','title':'Wotan trend'}]}})

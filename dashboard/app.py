@@ -172,6 +172,11 @@ def _interactive_evidence(curve, candidate, key):
     labels = [('input','1 · Input — all measurements','Crosses mark quality/invalid drops; triangles mark clipped bright outliers. Invalid flux with a known time appears as an axis marker at 1, not an invented flux measurement.'),
               ('screened','2 · Screened raw + fitted Wotan trend','Surviving measurements with the saved trend overlaid in orange. TLS + GP searches these raw measurements.'),
               ('flat','3 · Flattened brightness','The saved screened flux divided by the trend. BLS searches this flattened input and repeats after protecting detected transit windows.')]
+    if not da.has_level_strip(curve):
+        labels = labels[1:]
+        st.info('This older result did not save original input/drop arrays. Showing the screened raw, flattened and folded views instead.')
+    if 'trend' not in curve:
+        st.info('The fitted trend was not saved for this result. Its overlay is unavailable.')
     columns = st.columns(2) if not full else None
     for i,(stage,title,caption) in enumerate(labels):
         context = st.container() if full else columns[i%2]
@@ -201,13 +206,13 @@ def _interactive_evidence(curve, candidate, key):
     with st.expander('Saved data & chart export'):
         raw = pd.DataFrame({'time':curve.get('time_in',curve['time']),'flux':curve.get('flux_in',curve['flux_raw']),
                             'stage':curve.get('stage',np.zeros(len(curve.get('time_in',curve['time']))))})
-        st.download_button('Download input points and stage codes',raw.to_csv(index=False),file_name=key+'-input.csv',mime='text/csv',key=key+'-rawcsv')
+        st.download_button('Download input points and stage codes' if da.has_level_strip(curve) else 'Download screened points (original input unavailable)',raw.to_csv(index=False),file_name=key+'-input.csv',mime='text/csv',key=key+'-rawcsv')
         clean = pd.DataFrame({name:curve[name] for name in ['time','flux_raw','flux_flat','trend','flux_err'] if name in curve})
         st.download_button('Download screened, trend and flattened data',clean.to_csv(index=False),file_name=key+'-clean.csv',mime='text/csv',key=key+'-cleancsv')
         if len(curve.get('periods',[])) == len(curve.get('power',[])):
             search_data = pd.DataFrame({'period_days':curve.get('periods',[]),'search_strength':curve.get('power',[])})
             st.download_button('Download first-pass periodogram',search_data.to_csv(index=False),file_name=key+'-spectrum.csv',mime='text/csv',key=key+'-spectrumcsv')
-        if st.checkbox('Prepare a print-quality overview',key=key+'-print'):
+        if 'trend' in curve and st.checkbox('Prepare a print-quality overview',key=key+'-print'):
             figure = plots.level_strip_figure(curve,candidate,layout='grid') if da.has_level_strip(curve) else plots.three_panel_figure(curve,candidate)
             buffer = io.BytesIO();figure.savefig(buffer,format='png',dpi=180,bbox_inches='tight');plt.close(figure)
             st.download_button('Download four-panel PNG',buffer.getvalue(),file_name=key+'.png',mime='image/png',key=key+'-png')

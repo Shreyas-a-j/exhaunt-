@@ -51,3 +51,18 @@ def test_vetting_unknown_does_not_become_a_pass():
     alt.Chart.from_dict(chart,validate=True)
     assert [r['result'] for r in chart['data']['values']]==['Not evaluated','Flag raised']
     assert charts.vetting({}) is None
+
+
+def test_legacy_curve_does_not_claim_to_show_original_dropped_points(monkeypatch,tmp_path):
+    from streamlit.testing.v1 import AppTest
+    from dashboard import app
+    monkeypatch.setattr(da,'RESULTS_DIR',tmp_path/'absent')
+    original=da.load_star_curve
+    def legacy(candidate):
+        return {key:value for key,value in original(candidate).items() if key not in ('time_in','flux_in','stage')}
+    monkeypatch.setattr(da,'load_star_curve',legacy)
+    at=AppTest.from_file(app.__file__,default_timeout=60).run()
+    at.sidebar.radio[0].set_value('Candidate quick check').run()
+    assert not at.exception
+    assert any('older result did not save original' in i.value for i in at.info)
+    assert not any(h.value=='1 · Input — all measurements' for h in at.subheader)
