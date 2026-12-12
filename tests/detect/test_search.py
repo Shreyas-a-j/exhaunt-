@@ -146,3 +146,14 @@ def test_two_injected_planets_both_found():
     assert len(found) == 2
     assert found[0] == pytest.approx(3.0, rel=0.01)
     assert found[1] == pytest.approx(7.3, rel=0.01)
+
+
+def test_bls_period_grid_resolves_accumulated_transit_timing_drift():
+    from starforge.detect.search import _bls_period_grid,_DURATIONS
+    time=np.array([0.,123.])
+    grid=_bls_period_grid(time,.5,40.)
+    assert len(grid)>2000
+    mid=np.sqrt(grid[:-1]*grid[1:])
+    drift=(grid[1:]-mid)*np.ptp(time)/mid
+    assert np.max(drift)<.5*np.min(_DURATIONS)
+    assert grid[0]==.5 and grid[-1]==40.

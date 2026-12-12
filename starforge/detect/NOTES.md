@@ -72,3 +72,8 @@ objective="snr")` with 2000 periods x 7 durations on the same fixture:
   `transit_time` arrays.
 
 `pytest tests/detect -q` -> 14 passed.
+
+
+### Retained standard BLS comparison path
+
+The BLS adapter remains available. Its grid is now resolved using the observed baseline and shortest tested duration instead of a fixed 2,000 periods. The nearest grid period's accumulated drift is bounded below half the shortest tested transit duration, checked by a regression. The Astropy standard likelihood objective is used and recorded. This avoids attributing an under-resolved baseline's period errors to BLS itself. Detector-specific nulls must be regenerated for this implementation. `python -m pytest tests/detect -o addopts='-q'` passed 19 tests in 7.93 s before the metadata-only implementation identifier addition.

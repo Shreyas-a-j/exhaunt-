@@ -14,7 +14,7 @@ the project pins an upstream TLS 2.x commit that supplies it. ``auto`` therefore
 
 SDE scale
 ---------
-TLS returns its own SDE. BLS here uses astropy's ``objective="snr"`` power; the
+TLS returns its own SDE. BLS here uses astropy's ``objective="likelihood"`` power; the
 per-pass significance is the SDE-like
 ``(peak - median(power)) / std(power)`` over the period spectrum. That is a
 simple normalised peak statistic, **not** the TLS SDE: the two are on different
@@ -32,7 +32,7 @@ from ..contracts import Candidate, SearchResult
 
 # Fixed transit-duration grid (days). Kepler long cadence; covers 1 h to 10 h.
 _DURATIONS = np.geomspace(0.04, 0.40, 7)
-_N_PERIODS = 2000
+BLS_IMPLEMENTATION = "astropy_bls_phase_resolved_v1_likelihood"
 
 
 # --------------------------------------------------------------------- detector discovery
@@ -190,6 +190,19 @@ def _gp_pass(time, flux, flux_err, period_min, period_max, n_jobs, baseline=None
             result.baseline, timings)
 
 
+def _bls_period_grid(time, period_min, period_max):
+    """Resolve the shortest tested duration across the observed baseline.
+
+    A geometric relative step <= Tmin/(2*span) limits the nearest grid period's
+    accumulated timing drift to about Tmin/4, below the recovery half-duration.
+    This avoids benchmarking BLS against an under-resolved fixed 2,000-point grid.
+    """
+    span = float(np.ptp(time))
+    step = float(np.min(_DURATIONS)) / (2 * span)
+    count = max(3, int(np.ceil(np.log(float(period_max) / float(period_min)) / np.log1p(step))) + 1)
+    return np.geomspace(float(period_min), float(period_max), count)
+
+
 # --------------------------------------------------------------------- BLS
 def _bls_pass(time, flux, flux_err, period_min, period_max):
     """Run one astropy BLS pass and return (candidate_fields, periods, power, sde)."""
@@ -197,11 +210,11 @@ def _bls_pass(time, flux, flux_err, period_min, period_max):
     if bls_cls is None:
         raise RuntimeError("astropy.timeseries.BoxLeastSquares is not importable")
 
-    periods = np.geomspace(float(period_min), float(period_max), _N_PERIODS)
+    periods = _bls_period_grid(time, period_min, period_max)
     bls = bls_cls(time, flux, dy=flux_err)
     # astropy 8 optimises the duration per period and returns per-period arrays
     # (period, duration, depth, depth_err, transit_time).
-    result = bls.power(periods, _DURATIONS, objective="snr")
+    result = bls.power(periods, _DURATIONS, objective="likelihood")
     power = np.asarray(result.power, dtype=float)
     if power.ndim == 2:  # future-proof for a nested (period, duration) grid
         best_index = int(np.argmax(np.max(power, axis=1)))
@@ -381,6 +394,10 @@ def search_candidates(clean, detector="auto", n_max=3, period_min=0.5,
                        period_min=float(period_min), period_max=float(period_max), n_max=int(n_max),
                        sde_min=float(sde_min), n_transits_min=2, use_threads=max(1, int(n_jobs)),
                        mask_duration_multiplier=2., passes=pass_records)
+    if active == "bls":
+        result.meta["bls"] = dict(implementation=BLS_IMPLEMENTATION, grid="duration-resolved geometric v1", period_count=len(periods_out),
+                                   duration_days=_DURATIONS.tolist(), objective="likelihood",
+                                   nearest_period_drift_bound_days=float(np.min(_DURATIONS)) / 4.)
     if active == "tls_gp" and baseline is not None:
         result.meta["gp"] = dict(baseline="rotation", fit_method="gradient", n_starts=1,
                                  clip_flares=False, trend=False,
