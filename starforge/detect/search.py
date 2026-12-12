@@ -9,7 +9,7 @@ Detector selection
 ``available_detectors`` reports, in order, the subset of ``tls_gp``, ``tls`` and
 ``bls`` whose imports succeed. ``tls_gp`` requires the GP module that only exists
 in the transitleastsquares development tree (``from transitleastsquares import gp``);
-the pinned release (1.32) does not ship it. ``auto`` therefore resolves to
+the project pins an upstream TLS 2.x commit that supplies it. ``auto`` therefore resolves to
 ``tls_gp`` when the GP module imports, otherwise ``tls``, otherwise ``bls``.
 
 SDE scale
@@ -23,6 +23,8 @@ scales and ``sde_min`` is a per-detector threshold, not a universal one.
 from __future__ import annotations
 
 import time as _time
+import importlib.metadata
+import json
 
 import numpy as np
 
@@ -166,6 +168,28 @@ def _tls_pass(time, flux, flux_err, period_min, period_max, n_jobs):
     return fields, periods, power
 
 
+def _gp_pass(time, flux, flux_err, period_min, period_max, n_jobs, baseline=None):
+    """TLS 2.x GP on retained raw flux; fit hyperparameters once per star."""
+    imports = _tls_imports()
+    if imports is None or imports[2] is None:
+        raise RuntimeError("TLS GP is not importable")
+    timings = {}
+    result = imports[2].search(
+        time, flux, flux_err, baseline=baseline if baseline is not None else "rotation",
+        period_min=float(period_min), period_max=float(period_max), n_transits_min=2,
+        use_threads=max(1, int(n_jobs)), clip_flares=False, fit_method="gradient",
+        n_starts=1, trend=False, device="cpu", fold="blocked", fold_precision="float32",
+        timings=timings,
+    )
+    fields = dict(period=_finite_or_nan(result.period),
+                  period_err=_finite_or_nan(getattr(result, "period_uncertainty", np.nan)),
+                  t0=_finite_or_nan(result.T0), duration=_finite_or_nan(result.duration),
+                  depth=_fractional_depth(result.depth), snr=_finite_or_nan(result.snr),
+                  sde=_finite_or_nan(result.SDE), detector="tls_gp")
+    return (fields, np.asarray(result.periods, float), np.asarray(result.power, float),
+            result.baseline, timings)
+
+
 # --------------------------------------------------------------------- BLS
 def _bls_pass(time, flux, flux_err, period_min, period_max):
     """Run one astropy BLS pass and return (candidate_fields, periods, power, sde)."""
@@ -235,15 +259,11 @@ def search_candidates(clean, detector="auto", n_max=3, period_min=0.5,
     started = _time.perf_counter()
     time_all = np.asarray(clean.time, dtype=float)
     requested = _resolve_detector(detector)
-    # "tls" and "bls" run on the flattened flux. The pinned TLS release has no GP
-    # module, so "auto" cannot select tls_gp; if a development build exposes it,
-    # say so rather than labelling a non-GP run as GP.
     active = requested
-    if active == "tls_gp":
-        print("[detect] tls_gp (GP) is not implemented in this build; using tls "
-              "on flux_flat", flush=True)
-        active = "tls"
-    flux_all = np.asarray(clean.flux_flat, dtype=float)
+    flux_all = np.asarray(clean.flux_raw if active == "tls_gp" else clean.flux_flat,
+                          dtype=float)
+    baseline = None
+    pass_records = []
     err_all = np.asarray(clean.flux_err, dtype=float)
 
     periods_out = np.array([], dtype=float)
@@ -276,25 +296,37 @@ def search_candidates(clean, detector="auto", n_max=3, period_min=0.5,
         pass_started = _time.perf_counter()
 
         try:
-            if active == "bls":
+            if active == "tls_gp":
+                fields, periods, power, baseline, timings = _gp_pass(
+                    time, flux, flux_err, period_min, period_max, n_jobs, baseline)
+            elif active == "bls":
                 fields, periods, power = _bls_pass(time, flux, flux_err,
                                                    period_min, period_max)
             else:
                 fields, periods, power = _tls_pass(time, flux, flux_err,
                                                    period_min, period_max, n_jobs)
         except Exception as exc:  # noqa: BLE001 - keep the pipeline alive
-            # Auto mode falls back to BLS once; an explicitly requested detector
-            # is not silently replaced.
-            if detector == "auto" and active != "bls" and _bls_class() is not None:
-                print(f"[detect] {active} pass failed ({exc!r}); falling back to bls",
-                      flush=True)
-                active = "bls"
-                fields, periods, power = _bls_pass(time, flux, flux_err,
-                                                   period_min, period_max)
-            else:
-                raise
+            # Restart the entire search after an auto fallback: never mix scales
+            # or raw/flattened input branches in one returned candidate collection.
+            if detector == "auto":
+                options = ("tls", "bls") if active == "tls_gp" else ("bls",)
+                for fallback in options:
+                    if fallback == active or fallback not in available_detectors():
+                        continue
+                    try:
+                        result = search_candidates(clean, fallback, n_max, period_min,
+                                                   period_max, sde_min, n_jobs)
+                        result.meta["fallback"] = dict(requested="auto", failed=active,
+                                                       reason=repr(exc))
+                        return result
+                    except Exception:
+                        continue
+            raise
 
         elapsed = _time.perf_counter() - pass_started
+        pass_records.append(dict(pass_index=pass_index, sde=float(fields["sde"]),
+                                 period=float(fields["period"]), n_points=int(time.size),
+                                 seconds=elapsed, detector=active))
         if pass_index == 0:
             periods_out, power_out = periods, power
         print(f"[detect] {fields['detector']} pass {pass_index}: "
@@ -308,7 +340,7 @@ def search_candidates(clean, detector="auto", n_max=3, period_min=0.5,
                 and fields["duration"] > 0):
             break
 
-        n_transits = count_transits(time_all, fields["period"], fields["t0"],
+        n_transits = count_transits(time, fields["period"], fields["t0"],
                                      fields["duration"])
         candidates.append(Candidate(
             star_id=getattr(clean, "star_id", ""),
@@ -332,10 +364,27 @@ def search_candidates(clean, detector="auto", n_max=3, period_min=0.5,
             keep &= ~np.asarray(mask, dtype=bool)
         else:
             keep &= ~_mask_in_transit(time_all, fields["period"], fields["t0"],
-                                      2.0 * fields["duration"])
+                                      fields["duration"])
 
     runtime = _time.perf_counter() - started
     print(f"[detect] search_candidates: {len(candidates)} candidate(s), "
           f"{runtime:.2f}s total", flush=True)
-    return SearchResult(candidates=candidates, periods=periods_out,
-                        power=power_out, detector_used=active, runtime_s=runtime)
+    result = SearchResult(candidates=candidates, periods=periods_out,
+                          power=power_out, detector_used=active, runtime_s=runtime)
+    try:
+        version = importlib.metadata.version("transitleastsquares" if active.startswith("tls") else "astropy")
+    except importlib.metadata.PackageNotFoundError:
+        version = "unknown"
+    distribution = importlib.metadata.distribution("transitleastsquares" if active.startswith("tls") else "astropy")
+    source = distribution.read_text("direct_url.json")
+    result.meta = dict(detector_distribution=json.loads(source) if source else {}, detector_version=version, input_flux="flux_raw" if active == "tls_gp" else "flux_flat",
+                       period_min=float(period_min), period_max=float(period_max), n_max=int(n_max),
+                       sde_min=float(sde_min), n_transits_min=2, use_threads=max(1, int(n_jobs)),
+                       mask_duration_multiplier=2., passes=pass_records)
+    if active == "tls_gp" and baseline is not None:
+        result.meta["gp"] = dict(baseline="rotation", fit_method="gradient", n_starts=1,
+                                 clip_flares=False, trend=False,
+                                 hyperparameters={k: float(v) for k, v in baseline.as_dict().items()},
+                                 device="cpu", fold="blocked", fold_precision="float32",
+                                 hyperparameters_fit_once=True)
+    return result
