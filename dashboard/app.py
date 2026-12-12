@@ -411,6 +411,7 @@ def page_accuracy():
                      "95% interval": _interval(metric.get("ci")),
                      "Meaning": "Known planets among the top-ranked validation detections."})
     st.subheader('Noise calibration — calibration vs held-out simulations')
+    st.caption(f'The horizontal axis uses {statistic_label}.')
     histogram = charts.null_histogram(da.load_table('null_table.parquet'),accuracy.get('sde_threshold'))
     if histogram:
         st.vega_lite_chart(spec=histogram,width='stretch',key='accuracy-nulls')
