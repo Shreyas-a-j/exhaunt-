@@ -1,0 +1,126 @@
+"""Seeded GP parametric nulls on recorded quiet-star time/error grids. OWNER: D.
+
+These are conditional simulations of fitted quiet-star noise, not independent
+observed stars. Search hyperparameters are re-fitted by the full pipeline for each
+trial. Calibration and held-out evaluation use distinct random streams.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict
+from functools import lru_cache
+import hashlib
+import json
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from ..contracts import LightCurve
+
+
+def data_fingerprint(lc):
+    return hashlib.sha256(b''.join(np.asarray(a, dtype=float).tobytes()
+                          for a in (lc.time, lc.flux, lc.flux_err))).hexdigest()
+
+
+@lru_cache(maxsize=32)
+def _source_model(star, mission, cache_dir, offline, config_json):
+    from celerite2 import GaussianProcess, terms
+    from transitleastsquares import gp
+    from ..data.loader import load_star
+    from ..data.clean import clean_lightcurve
+
+    config = json.loads(config_json)
+    lc = load_star(star, mission, cache_dir=cache_dir, offline=offline,
+                   max_points=config.get('max_points'))
+    clean = clean_lightcurve(lc, window_days=config['window_days'],
+                             clip_sigma=config['clip_sigma'])
+    baseline, _ = gp.RotationBaseline.fit(clean.time, clean.flux_raw, clean.flux_err,
+                                         use_threads=1, method='gradient', n_starts=1)
+    parameters = {key: float(value) for key, value in baseline.as_dict().items()}
+    kernel = terms.RotationTerm(**{key: parameters[key] for key in ('sigma','period','Q0','dQ','f')})
+    kernel += terms.SHOTerm(sigma=parameters['sigma_slow'], rho=parameters['rho_slow'],
+                           Q=1/np.sqrt(2))
+    model = GaussianProcess(kernel, mean=0.)
+    model.compute(lc.time, diag=lc.flux_err**2 + parameters['jitter']**2)
+    return lc, parameters, model
+
+
+def _gp_null_row(star, mission, trial_id, seed, cache_dir, offline, config_json, pipeline_fn):
+    lc, parameters, model = _source_model(star, mission, cache_dir, offline, config_json)
+    rng = np.random.default_rng(np.random.SeedSequence([seed, trial_id]))
+    flux = 1. + model.dot_tril(rng.standard_normal(lc.time.size))
+    meta = {key: value for key, value in lc.meta.items()
+            if key not in ('input_time','input_flux','keep_quality_nan')}
+    meta.update(null_mode='gp_parametric', null_trial=trial_id)
+    simulated = LightCurve(lc.star_id, lc.mission, lc.time.copy(), flux,
+                           lc.flux_err.copy(), meta)
+    result = pipeline_fn(simulated)
+    if result.search.detector_used != 'tls_gp':
+        raise RuntimeError('GP calibration requires the explicit tls_gp branch for every trial')
+    passes = result.search.meta.get('passes', [])
+    peaks = [row for row in passes if np.isfinite(row.get('sde',np.nan))]
+    if not peaks:
+        raise RuntimeError('null search did not record an uncensored search statistic')
+    peak = max(peaks,key=lambda row: row['sde'])
+    return dict(star_id=star, mode='gp_parametric', sde_top=float(peak['sde']),
+                period_top=float(peak['period']), n_candidates=len(result.candidates),
+                detector='tls_gp', detector_version=result.search.meta['detector_version'],
+                trial_id=trial_id, seed=f'{seed}:{trial_id}',
+                split='calibration' if trial_id % 2 == 0 else 'test',
+                source_data_sha256=data_fingerprint(lc),
+                noise_model=json.dumps(parameters,sort_keys=True),
+                time_format=lc.meta.get('time_format','unknown'),
+                time_scale=lc.meta.get('time_scale','unknown'),
+                time_reference_jd=lc.meta.get('time_reference_jd',np.nan))
+
+
+def build_gp_null_table(star_ids, mission, pipeline_fn, cfg, n_trials=2000, seed=0,
+                        cache_dir='data/cache', n_jobs=1, offline=False,
+                        checkpoint=None, batch_size=16):
+    """Bounded, resumable independent streams; half calibration, half held out."""
+    from ..data.loader import load_star
+    from joblib import Parallel, delayed, parallel_config
+    import importlib.metadata
+
+    bases = list(dict.fromkeys(star_ids))
+    if not bases or n_trials < 2 or n_jobs < 1 or batch_size < 1:
+        raise ValueError('quiet bases, >=2 trials and positive jobs/batch size are required')
+    if cfg.detector != 'tls_gp':
+        raise ValueError('GP parametric calibration requires cfg.detector=tls_gp')
+    config = asdict(cfg)
+    config_json = json.dumps(config,sort_keys=True)
+    fingerprints = {star:data_fingerprint(load_star(star,mission,cache_dir=cache_dir,
+                    offline=offline,max_points=config.get('max_points'))) for star in bases}
+    experiment = dict(bases=bases,mission=mission,config=config,n_trials=n_trials,
+                      seed=seed,source_data_sha256=fingerprints,
+                      detector_version=importlib.metadata.version('transitleastsquares'),
+                      statistic='maximum uncensored SDE across every extraction pass',
+                      generator='celerite2 RotationTerm + slow SHOTerm + measurement errors + jitter',
+                      interpretation='Conditional fitted-noise simulations; repeated bases are not independent observed stars. Calibration/test streams are distinct.')
+    checkpoint = Path(checkpoint) if checkpoint else None
+    table = pd.DataFrame()
+    if checkpoint and checkpoint.exists():
+        table = pd.read_parquet(checkpoint)
+        if table.attrs.get('experiment') != experiment:
+            raise ValueError('null checkpoint differs in data, configuration, seed, detector or trial count')
+        if table['trial_id'].duplicated().any():
+            raise ValueError('duplicate null trial IDs in checkpoint')
+    completed = set(table['trial_id']) if len(table) else set()
+    pending = [i for i in range(n_trials) if i not in completed]
+    with parallel_config(backend='loky',inner_max_num_threads=1):
+        workers = Parallel(n_jobs=n_jobs)
+        for offset in range(0,len(pending),batch_size):
+            ids = pending[offset:offset+batch_size]
+            rows = workers(delayed(_gp_null_row)(bases[(i//2)%len(bases)],mission,i,seed,
+                           str(cache_dir),bool(offline),config_json,pipeline_fn) for i in ids)
+            table = pd.concat([table,pd.DataFrame(rows)],ignore_index=True)
+            table = table.sort_values('trial_id').reset_index(drop=True)
+            table.attrs['experiment'] = experiment
+            if checkpoint:
+                checkpoint.parent.mkdir(parents=True,exist_ok=True)
+                temporary = checkpoint.with_suffix('.partial.parquet')
+                table.to_parquet(temporary,index=False)
+                temporary.replace(checkpoint)
+            print(f'GP null trials complete: {len(table)}/{n_trials}',flush=True)
+    return table

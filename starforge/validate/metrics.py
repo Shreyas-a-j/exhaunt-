@@ -82,7 +82,12 @@ def _null_threshold(null_sde, far: float) -> tuple[np.ndarray, float]:
     values = values[np.isfinite(values)]
     if values.size == 0:
         return values, float("nan")
-    return values, float(np.quantile(values, 1.0 - float(far)))
+    # Threshold is an observed order statistic, with strict exceedance for ties.
+    # The +1-smoothed empirical FAP cannot resolve FAR below 1/(N+1).
+    allowed = int(np.floor(float(far) * (values.size + 1))) - 1
+    if allowed < 0:
+        return values, float("nan")
+    return values, float(np.sort(values)[::-1][min(allowed, values.size - 1)])
 
 
 def _candidates(results_by_star, star_id) -> list:
@@ -91,7 +96,7 @@ def _candidates(results_by_star, star_id) -> list:
 
 def _above(candidate, threshold: float) -> bool:
     return np.isfinite(threshold) and np.isfinite(candidate.sde) \
-        and float(candidate.sde) >= float(threshold)
+        and float(candidate.sde) > float(threshold)
 
 
 def _confidence(candidate) -> float:
@@ -109,6 +114,9 @@ def _rank(candidate) -> tuple:
 
 
 def _span(candidate) -> float:
+    actual = float(getattr(candidate, "time_span_days", float("nan")))
+    if np.isfinite(actual) and actual > 0:
+        return actual
     period = float(candidate.period)
     n_transits = int(candidate.n_transits)
     if np.isfinite(period) and period > 0.0 and n_transits > 0:
@@ -148,6 +156,7 @@ def evaluate_accuracy(truth, results_by_star, null_sde, far=0.01) -> dict:
     row_by_star = {row.get("star_id"): row for row in rows}
 
     recovered_best = []
+    exact_recovered = harmonic_only = 0
     for row in rows:
         if row.get("label") != "planet":
             continue
@@ -156,6 +165,11 @@ def evaluate_accuracy(truth, results_by_star, null_sde, far=0.01) -> dict:
                      if _above(candidate, threshold) and _matches_planet(row, candidate)]
         if recovered:
             recovered_best.append(max(recovered, key=_rank))
+            exact = any(abs(float(c.period) - float(row["period"]))
+                        * max(_span(c) / float(row["period"]), 1.) <= .5 * float(row["duration"])
+                        for c in recovered)
+            exact_recovered += int(exact)
+            harmonic_only += int(not exact)
 
     n_planets = labels.count("planet")
     recall = _metric(len(recovered_best), n_planets)
@@ -202,6 +216,8 @@ def evaluate_accuracy(truth, results_by_star, null_sde, far=0.01) -> dict:
         if any(_above(candidate, threshold) for candidate in candidates):
             quiet_false_alarm += 1
 
+    if not np.isfinite(threshold):
+        recall = period_accuracy = _metric(0, 0)
     return {
         "n_planets": n_planets,
         "n_eb": labels.count("eclipsing_binary_fp"),
@@ -214,8 +230,16 @@ def evaluate_accuracy(truth, results_by_star, null_sde, far=0.01) -> dict:
         "recall": recall,
         "precision_at": precision_at,
         "period_accuracy": period_accuracy,
-        "eb_rejected": _metric(eb_rejected, labels.count("eclipsing_binary_fp")),
-        "quiet_false_alarm": _metric(quiet_false_alarm, labels.count("quiet")),
+        "exact_recovery": _metric(exact_recovered, n_planets) if np.isfinite(threshold) else _metric(0,0),
+        "harmonic_recovery": _metric(harmonic_only, n_planets) if np.isfinite(threshold) else _metric(0,0),
+        "recovery_categories": "Exact-period recovery and harmonic-only recovery are disjoint; harmonic-only means no exact-period recovery passed the accumulated-drift rule.",
+        "calibration": dict(n_calibration=int(nulls.size),
+                            minimum_resolvable_fap=1. / (nulls.size + 1) if nulls.size else None,
+                            operating_point_resolved=bool(np.isfinite(threshold)),
+                            threshold_rule="strict SDE exceedance of the +1-FAP order-statistic threshold; ties are conservative",
+                            threshold_reuse="Calibration nulls also rank candidates; this is development calibration, not independent validation. Held-out null evaluation is recorded by the CLI when available."),
+        "eb_rejected": _metric(eb_rejected, labels.count("eclipsing_binary_fp")) if np.isfinite(threshold) else _metric(0,0),
+        "quiet_false_alarm": _metric(quiet_false_alarm, labels.count("quiet")) if np.isfinite(threshold) else _metric(0,0),
     }
 
 

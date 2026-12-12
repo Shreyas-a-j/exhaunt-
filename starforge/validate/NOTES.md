@@ -88,3 +88,13 @@ Do not edit the other owner's file. Keep each entry short:
   prefix now selects only D's paths; A, B and C paths remain forbidden on that
   branch. The base-commit ownership table is unchanged. This D branch is rebased
   onto the CI fix, and PR #14 remains unmerged.
+
+
+## Handbook corrections (TLS-GP calibration)
+
+- Adds seeded GP parametric null trials on the actual quiet-star time/error grids, with the fitted rotation plus slow-noise covariance. These simulations are conditional on the recorded quiet bases; they are not independent observed stars. The full detection pipeline refits its search noise model for every trial.
+- Independent random streams alternate calibration/test labels. Checkpoints validate source data fingerprints, detector version, configuration, seed and trial count before resume; all streams and fitted generative parameters are saved.
+- The null statistic is the maximum uncensored SDE across extraction passes, including peaks below candidate thresholds. Few-event exclusion does not censor that statistic.
+- Thresholds use a conservative order statistic consistent with +1-smoothed FAP and strict exceedance. An unresolved operating point withholds threshold-dependent metrics instead of asserting a 1% result from nine scores.
+- Exact-period and harmonic-only recovery are separate, disjoint metrics with intervals. Configuration, null interpretation, threshold reuse and held-out false-alarm evaluation are explicit.
+- `/tmp/starforge-tls2-venv/bin/python -m pytest tests/validate -o addopts='-m "not network" -q'`: 48 passed, 1 network test deselected, 20.00 s. Full real calibration output will be recorded after the integrated run.

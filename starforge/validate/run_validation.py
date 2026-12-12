@@ -23,14 +23,14 @@ LOG = logging.getLogger(__name__)
 
 
 @contextmanager
-def force_offline(enabled):
+def force_offline(enabled, max_points=None):
     """Make every loader call in the block pass ``offline=True``.
 
     ``injection_recovery`` owns its own loader call and its frozen signature has no
     ``offline`` argument, so ``--offline`` would otherwise allow a download on a
     cache miss. The patch is restored when the block exits.
     """
-    if not enabled:
+    if not enabled and max_points is None:
         yield
         return
     from ..data import loader
@@ -38,7 +38,10 @@ def force_offline(enabled):
     original = loader.load_star
 
     def offline_load_star(*args, **kwargs):
-        kwargs["offline"] = True
+        if enabled:
+            kwargs["offline"] = True
+        if max_points is not None:
+            kwargs["max_points"] = max_points
         return original(*args, **kwargs)
 
     loader.load_star = offline_load_star
@@ -65,6 +68,9 @@ def parse_args(argv=None):
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--detector", default="auto")
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--null-mode", choices=["inverted", "gp_parametric"], default="inverted")
+    parser.add_argument("--max-points", type=int, default=None)
+    parser.add_argument("--protect-margin", type=float, default=.25)
     parser.add_argument("--n-injection-per-cell", type=int, default=1)
     return parser.parse_args(argv)
 
@@ -81,7 +87,9 @@ def main(argv=None) -> int:
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     cache_dir = "data/cache"
-    cfg = Config(detector=args.detector, n_jobs=int(args.n_jobs))
+    cfg = Config(detector=args.detector, n_jobs=1)
+    cfg.max_points = args.max_points
+    cfg.protect_margin = args.protect_margin
 
     from ..data.loader import load_star
     from ..pipeline import process_star
@@ -108,20 +116,34 @@ def main(argv=None) -> int:
     null_groups: dict[str, list[str]] = {}
     for row in _null_order(truth_rows)[:max(0, args.n_null)]:
         null_groups.setdefault(str(row["mission"]), []).append(str(row["star_id"]))
-    with force_offline(bool(args.offline)):
-        if null_groups:
-            import pandas as pd
+    held_out = None
+    if args.null_mode == "gp_parametric":
+        from .gp_null import build_gp_null_table
+        quiet = [row for row in truth_rows if row.get("label") == "quiet"]
+        if not quiet or len({row["mission"] for row in quiet}) != 1:
+            raise ValueError("GP calibration needs quiet bases in one mission")
+        null_table = build_gp_null_table([str(row["star_id"]) for row in quiet],
+            str(quiet[0]["mission"]), pipeline_fn, cfg, n_trials=args.n_null,
+            seed=args.seed, n_jobs=args.n_jobs, offline=args.offline,
+            checkpoint=out / "null_table.parquet")
+        held_out = null_table[null_table["split"] == "test"]
+        calibration = null_table[null_table["split"] == "calibration"]
+    else:
+        with force_offline(bool(args.offline), args.max_points):
+            if null_groups:
+                import pandas as pd
 
-            null_table = pd.concat(
-                [build_null_table(ids, null_mission, pipeline_fn, mode="inverted",
-                                  cache_dir=cache_dir, n_jobs=args.n_jobs)
-                 for null_mission, ids in null_groups.items()],
-                ignore_index=True)
-        else:
-            null_table = build_null_table([], mission, pipeline_fn, mode="inverted",
-                                          cache_dir=cache_dir, n_jobs=args.n_jobs)
-    null_sde = (null_table["sde_top"].to_numpy()
-                if len(null_table) and "sde_top" in null_table else [])
+                null_table = pd.concat(
+                    [build_null_table(ids, null_mission, pipeline_fn, mode="inverted",
+                                      cache_dir=cache_dir, n_jobs=args.n_jobs)
+                     for null_mission, ids in null_groups.items()],
+                    ignore_index=True)
+            else:
+                null_table = build_null_table([], mission, pipeline_fn, mode="inverted",
+                                              cache_dir=cache_dir, n_jobs=args.n_jobs)
+        calibration = null_table
+    null_sde = (calibration["sde_top"].to_numpy()
+                if len(calibration) and "sde_top" in calibration else [])
 
     results_by_star = {}
     for row in truth_rows:
@@ -129,7 +151,7 @@ def main(argv=None) -> int:
         started = time.perf_counter()
         try:
             lc = load_star(star_id, star_mission, cache_dir=cache_dir,
-                           offline=bool(args.offline))
+                           offline=bool(args.offline), max_points=args.max_points)
             if lc.meta.get("is_stub") and not stub_seen:
                 stub_seen = True
                 print("WARNING: loader stub detected; this run is a harness smoke test, "
@@ -141,6 +163,18 @@ def main(argv=None) -> int:
         except Exception as exc:  # noqa: BLE001 - one star must not stop the run
             LOG.warning("pipeline failed for %s: %s", star_id, exc)
     accuracy = evaluate_accuracy(truth, results_by_star, null_sde, far=cfg.far)
+    from dataclasses import asdict
+    accuracy["config"] = asdict(cfg)
+    accuracy["null_mode"] = args.null_mode
+    accuracy["n_null_total"] = len(null_table)
+    if held_out is not None:
+        from .metrics import _metric
+        threshold = accuracy["sde_threshold"]
+        accuracy["held_out_false_alarm"] = _metric(
+            int((held_out["sde_top"] > threshold).sum()), len(held_out))
+        accuracy["calibration"]["n_test"] = len(held_out)
+        accuracy["calibration"]["threshold_reuse"] = "Calibration rows rank candidates and set the threshold. The disjoint test rows are used only for held-out false-alarm evaluation."
+        accuracy["calibration"]["control_interpretation"] = null_table.attrs["experiment"]["interpretation"]
 
     import pandas as pd
 
@@ -148,11 +182,11 @@ def main(argv=None) -> int:
     injection_groups: dict[str, list[str]] = {}
     for row in injection_rows:
         injection_groups.setdefault(str(row["mission"]), []).append(str(row["star_id"]))
-    with force_offline(bool(args.offline)):
+    with force_offline(bool(args.offline), args.max_points):
         recovery = pd.concat([
             injection_recovery(ids, injection_mission, INJECTION_GRID, pipeline_fn,
                                n_per_cell=int(args.n_injection_per_cell), seed=int(args.seed),
-                               n_jobs=int(args.n_jobs), cache_dir=cache_dir)
+                               n_jobs=1, cache_dir=cache_dir)
             for injection_mission, ids in injection_groups.items()], ignore_index=True)
 
     null_table.to_parquet(out / "null_table.parquet", index=False)
