@@ -1,7 +1,24 @@
-"""Transit search. OWNER: C. SCAFFOLD STUB — replace with TLS/BLS.
+"""Transit search: TLS (transitleastsquares) with an astropy BLS fallback. OWNER: C.
 
-Two hard-coded candidates are returned so the pipeline and dashboard can be
-developed end to end before the real detector installs. The signature is frozen.
+The public functions are frozen by ``starforge/contracts.py``. This module never
+imports a detector at module import time, so the package works when the optional
+scientific stack is only partially installed.
+
+Detector selection
+------------------
+``available_detectors`` reports, in order, the subset of ``tls_gp``, ``tls`` and
+``bls`` whose imports succeed. ``tls_gp`` requires the GP module that only exists
+in the transitleastsquares development tree (``from transitleastsquares import gp``);
+the pinned release (1.32) does not ship it. ``auto`` therefore resolves to
+``tls_gp`` when the GP module imports, otherwise ``tls``, otherwise ``bls``.
+
+SDE scale
+---------
+TLS returns its own SDE. BLS here uses astropy's ``objective="snr"`` power; the
+per-pass significance is the SDE-like
+``(peak - median(power)) / std(power)`` over the period spectrum. That is a
+simple normalised peak statistic, **not** the TLS SDE: the two are on different
+scales and ``sde_min`` is a per-detector threshold, not a universal one.
 """
 from __future__ import annotations
 
@@ -11,71 +28,314 @@ import numpy as np
 
 from ..contracts import Candidate, SearchResult
 
+# Fixed transit-duration grid (days). Kepler long cadence; covers 1 h to 10 h.
+_DURATIONS = np.geomspace(0.04, 0.40, 7)
+_N_PERIODS = 2000
+
+
+# --------------------------------------------------------------------- detector discovery
+def _tls_imports():
+    """Return (transitleastsquares_callable, transit_mask_callable, gp_module_or_None)."""
+    try:
+        from transitleastsquares import transit_mask, transitleastsquares
+    except Exception:  # noqa: BLE001 - an unavailable optional dependency
+        return None
+    try:
+        from transitleastsquares import gp
+    except Exception:  # noqa: BLE001 - GP lives only in the development tree
+        gp = None
+    return transitleastsquares, transit_mask, gp
+
+
+def _bls_class():
+    try:
+        from astropy.timeseries import BoxLeastSquares
+
+        return BoxLeastSquares
+    except Exception:  # noqa: BLE001 - optional dependency
+        return None
+
 
 def available_detectors() -> list[str]:
-    """STUB: only the TLS path is advertised. Real version tests each import."""
-    return ["tls"]
+    """Subset of ``["tls_gp", "tls", "bls"]`` whose imports succeed, in that order."""
+    found: list[str] = []
+    tls = _tls_imports()
+    if tls is not None:
+        if tls[2] is not None:
+            found.append("tls_gp")
+        found.append("tls")
+    if _bls_class() is not None:
+        found.append("bls")
+    return found
 
 
-def _periodogram(span: float, best_period: float) -> tuple[np.ndarray, np.ndarray]:
-    period_max = min(40.0, max(span / 3.0, best_period * 1.5))
-    periods = np.geomspace(0.5, period_max, 1200)
-    logp = np.log(periods)
-    power = (0.10
-             + 0.025 * np.sin(37.0 * logp)
-             + 0.020 * np.cos(11.0 * logp)
-             + 0.010 * np.sin(103.0 * logp))
-    power += 0.95 * np.exp(-0.5 * ((logp - np.log(best_period)) / 0.012) ** 2)
-    power += 0.45 * np.exp(-0.5 * ((logp - np.log(2.0 * best_period)) / 0.020) ** 2)
-    power = np.clip(power, 0.0, None)
-    power /= max(float(power.max()), 1e-12)
-    return periods, power
+# --------------------------------------------------------------------- helpers
+def _fractional_depth(value) -> float:
+    """Convert a detector depth to a positive fraction.
+
+    TLS may report the flux level at the bottom (0.998) instead of the depth
+    (0.002); BLS reports a positive depth. Both conventions map to the same
+    positive fraction here.
+    """
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return float("nan")
+    if not np.isfinite(value):
+        return float("nan")
+    if value > 0.5:
+        return abs(1.0 - value)
+    return abs(value)
+
+
+def count_transits(time, period, t0, duration) -> int:
+    """Number of distinct transit epochs with at least one point in the window.
+
+    A gap that removes an epoch reduces the count; several points in one transit
+    count once. Returns 0 for an invalid period/duration or an empty curve.
+    """
+    time = np.asarray(time, dtype=float)
+    try:
+        period, t0, duration = float(period), float(t0), float(duration)
+    except (TypeError, ValueError):
+        return 0
+    if (time.size == 0 or not np.isfinite(period) or period <= 0
+            or not np.isfinite(t0) or not np.isfinite(duration) or duration <= 0):
+        return 0
+    phase = ((time - t0 + 0.5 * period) % period) - 0.5 * period
+    inside = np.abs(phase) <= 0.5 * duration
+    if not np.any(inside):
+        return 0
+    epochs = np.rint((time[inside] - t0) / period).astype(np.int64)
+    return int(np.unique(epochs).size)
+
+
+def _mask_in_transit(time, period, t0, duration) -> np.ndarray:
+    """True for points within ``duration`` of mid-transit (a 2*duration window)."""
+    phase = ((time - t0 + 0.5 * period) % period) - 0.5 * period
+    return np.abs(phase) <= float(duration)
+
+
+def _sde_like(power: np.ndarray) -> float:
+    """(peak - median) / std for a periodogram; finite and non-negative."""
+    power = np.asarray(power, dtype=float)
+    if power.size == 0:
+        return float("nan")
+    spread = float(np.std(power))
+    if not np.isfinite(spread) or spread <= 0:
+        return 0.0
+    return float((np.max(power) - np.median(power)) / spread)
+
+
+def _finite_or_nan(value) -> float:
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return float("nan")
+    return value if np.isfinite(value) else float("nan")
+
+
+# --------------------------------------------------------------------- TLS
+def _tls_pass(time, flux, flux_err, period_min, period_max, n_jobs):
+    """Run one TLS pass and return (candidate_fields, periods, power, sde)."""
+    imports = _tls_imports()
+    if imports is None:
+        raise RuntimeError("transitleastsquares is not importable")
+    tls, _transit_mask, _gp = imports
+
+    model = tls(time, flux, flux_err)
+    results = model.power(
+        period_min=float(period_min),
+        period_max=float(period_max),
+        n_transits_min=2,
+        show_progress_bar=False,
+        use_threads=max(1, int(n_jobs)),
+    )
+    periods = np.asarray(results.periods, dtype=float)
+    power = np.asarray(results.power, dtype=float)
+    fields = {
+        "period": _finite_or_nan(results.period),
+        "period_err": _finite_or_nan(getattr(results, "period_uncertainty", np.nan)),
+        "t0": _finite_or_nan(results.T0),
+        "duration": _finite_or_nan(results.duration),
+        "depth": _fractional_depth(getattr(results, "depth", np.nan)),
+        "snr": _finite_or_nan(getattr(results, "snr", np.nan)),
+        "sde": _finite_or_nan(getattr(results, "SDE", np.nan)),
+        "detector": "tls",
+    }
+    return fields, periods, power
+
+
+# --------------------------------------------------------------------- BLS
+def _bls_pass(time, flux, flux_err, period_min, period_max):
+    """Run one astropy BLS pass and return (candidate_fields, periods, power, sde)."""
+    bls_cls = _bls_class()
+    if bls_cls is None:
+        raise RuntimeError("astropy.timeseries.BoxLeastSquares is not importable")
+
+    periods = np.geomspace(float(period_min), float(period_max), _N_PERIODS)
+    bls = bls_cls(time, flux, dy=flux_err)
+    # astropy 8 optimises the duration per period and returns per-period arrays
+    # (period, duration, depth, depth_err, transit_time).
+    result = bls.power(periods, _DURATIONS, objective="snr")
+    power = np.asarray(result.power, dtype=float)
+    if power.ndim == 2:  # future-proof for a nested (period, duration) grid
+        best_index = int(np.argmax(np.max(power, axis=1)))
+        best_duration = float(np.asarray(result.duration)[
+            best_index, int(np.argmax(power[best_index]))])
+        power = np.max(power, axis=1)
+    else:
+        best_index = int(np.argmax(power))
+        durations = np.asarray(result.duration, dtype=float)
+        best_duration = float(durations[best_index])
+    best_period = float(np.asarray(result.period, dtype=float)[best_index])
+
+    depth = abs(_finite_or_nan(np.asarray(result.depth, dtype=float)[best_index]))
+    depth_err = _finite_or_nan(np.asarray(result.depth_err, dtype=float)[best_index])
+    t0 = _finite_or_nan(np.asarray(result.transit_time, dtype=float)[best_index])
+    snr = depth / depth_err if np.isfinite(depth_err) and depth_err > 0 else float("nan")
+    fields = {
+        "period": best_period,
+        "period_err": float("nan"),  # astropy BLS gives no period uncertainty
+        "t0": t0,
+        "duration": best_duration,
+        "depth": depth,
+        "snr": snr,
+        "sde": _sde_like(power),
+        "detector": "bls",
+    }
+    return fields, periods, power
+
+
+# --------------------------------------------------------------------- search
+def _resolve_detector(detector: str) -> str:
+    detector = (detector or "auto").lower()
+    available = available_detectors()
+    if detector == "auto":
+        for name in ("tls_gp", "tls", "bls"):
+            if name in available:
+                return name
+        raise RuntimeError("no transit detector is installed")
+    if detector not in {"tls_gp", "tls", "bls"}:
+        raise ValueError(f"unknown detector {detector!r}")
+    if detector not in available:
+        raise RuntimeError(f"requested detector {detector!r} is not available "
+                           f"(installed: {available})")
+    return detector
 
 
 def search_candidates(clean, detector="auto", n_max=3, period_min=0.5,
                       period_max=None, sde_min=7.0, n_jobs=1) -> SearchResult:
-    """Return a SearchResult. STUB: fixed periods, depth taken from the dip minimum."""
+    """Iterative transit search with masking of each accepted candidate.
+
+    ``auto`` uses ``tls_gp`` when the TLS GP module imports, else ``tls``, else
+    ``bls``. The first-pass period spectrum is returned even when no candidate
+    passes ``sde_min``. Measured per-pass wall times are printed.
+    """
     started = _time.perf_counter()
-    time = np.asarray(clean.time, dtype=float)
-    flux = np.asarray(clean.flux_flat, dtype=float)
-    span = float(time.max() - time.min()) if time.size else 0.0
+    time_all = np.asarray(clean.time, dtype=float)
+    requested = _resolve_detector(detector)
+    # "tls" and "bls" run on the flattened flux. The pinned TLS release has no GP
+    # module, so "auto" cannot select tls_gp; if a development build exposes it,
+    # say so rather than labelling a non-GP run as GP.
+    active = requested
+    if active == "tls_gp":
+        print("[detect] tls_gp (GP) is not implemented in this build; using tls "
+              "on flux_flat", flush=True)
+        active = "tls"
+    flux_all = np.asarray(clean.flux_flat, dtype=float)
+    err_all = np.asarray(clean.flux_err, dtype=float)
 
-    # Locate the deepest sample to get a plausible epoch and depth for the demo.
-    min_index = int(np.argmin(flux)) if flux.size else 0
-    t0 = float(time[min_index]) if time.size else float("nan")
-    depth = float(max(0.0, 1.0 - float(np.min(flux)))) if flux.size else 0.0
+    periods_out = np.array([], dtype=float)
+    power_out = np.array([], dtype=float)
+    candidates: list = []
 
-    if "EPIC 212700926" in clean.star_id:
-        # Layer 2 showcase: two near-equal periods (the real detector must find both).
-        best_period = 9.4883
-        periods, power = _periodogram(span, best_period)
-        candidates = [
-            Candidate(star_id=clean.star_id, period=9.4883, t0=0.70, duration=0.15,
-                     depth=0.0020, snr=10.5, sde=9.0, n_transits=7, detector="tls",
-                     notes="scaffold stub candidate (showcase period 1)"),
-            Candidate(star_id=clean.star_id, period=9.4835, t0=5.3099, duration=0.14,
-                     depth=0.0015, snr=8.6, sde=8.8, n_transits=7, detector="tls",
-                     notes="scaffold stub candidate (showcase period 2)"),
-        ]
-    else:
-        best_period = 5.0
-        periods, power = _periodogram(span, best_period)
-        n_transits = int(max(1, np.floor(span / best_period))) if span > 0 else 0
-        candidates = [
-            Candidate(
-                star_id=clean.star_id, period=best_period, t0=t0, duration=0.12,
-                depth=float(depth if np.isfinite(depth) else 0.003), snr=12.0, sde=9.6,
-                n_transits=n_transits, detector="tls",
-                notes="scaffold stub candidate (fixture planet P=5.0 d)",
-            ),
-            Candidate(
-                star_id=clean.star_id, period=12.3, t0=t0, duration=0.10,
-                depth=0.0008, snr=7.6, sde=7.4, n_transits=max(1, n_transits // 2),
-                detector="tls", notes="scaffold stub candidate (low-SDE decoy)",
-            ),
-        ]
-    candidates = [c for c in candidates if c.sde >= sde_min][:n_max]
-    return SearchResult(
-        candidates=candidates, periods=periods, power=power,
-        detector_used="tls", runtime_s=_time.perf_counter() - started,
-    )
+    if time_all.size < 10:
+        return SearchResult(candidates=[], periods=periods_out, power=power_out,
+                            detector_used=active,
+                            runtime_s=_time.perf_counter() - started)
+
+    span = float(time_all.max() - time_all.min())
+    if period_max is None:
+        period_max = min(40.0, span / 3.0)
+    period_max = float(period_max)
+    if not np.isfinite(period_max) or period_max <= float(period_min) or span <= 0:
+        return SearchResult(candidates=[], periods=periods_out, power=power_out,
+                            detector_used=active,
+                            runtime_s=_time.perf_counter() - started)
+
+    keep = np.ones(time_all.size, dtype=bool)
+    tls_imports = _tls_imports()
+
+    for pass_index in range(max(0, int(n_max))):
+        time = time_all[keep]
+        flux = flux_all[keep]
+        flux_err = err_all[keep]
+        if time.size < 10:
+            break
+        pass_started = _time.perf_counter()
+
+        try:
+            if active == "bls":
+                fields, periods, power = _bls_pass(time, flux, flux_err,
+                                                   period_min, period_max)
+            else:
+                fields, periods, power = _tls_pass(time, flux, flux_err,
+                                                   period_min, period_max, n_jobs)
+        except Exception as exc:  # noqa: BLE001 - keep the pipeline alive
+            # Auto mode falls back to BLS once; an explicitly requested detector
+            # is not silently replaced.
+            if detector == "auto" and active != "bls" and _bls_class() is not None:
+                print(f"[detect] {active} pass failed ({exc!r}); falling back to bls",
+                      flush=True)
+                active = "bls"
+                fields, periods, power = _bls_pass(time, flux, flux_err,
+                                                   period_min, period_max)
+            else:
+                raise
+
+        elapsed = _time.perf_counter() - pass_started
+        if pass_index == 0:
+            periods_out, power_out = periods, power
+        print(f"[detect] {fields['detector']} pass {pass_index}: "
+              f"sde={fields['sde']:.2f} period={fields['period']:.6f} d "
+              f"in {elapsed:.2f}s", flush=True)
+
+        if not np.isfinite(fields["sde"]) or fields["sde"] < float(sde_min):
+            break
+        if not (np.isfinite(fields["period"]) and fields["period"] > 0
+                and np.isfinite(fields["t0"]) and np.isfinite(fields["duration"])
+                and fields["duration"] > 0):
+            break
+
+        n_transits = count_transits(time_all, fields["period"], fields["t0"],
+                                     fields["duration"])
+        candidates.append(Candidate(
+            star_id=getattr(clean, "star_id", ""),
+            period=fields["period"],
+            period_err=fields["period_err"],
+            t0=fields["t0"],
+            duration=fields["duration"],
+            depth=fields["depth"],
+            snr=fields["snr"],
+            sde=fields["sde"],
+            n_transits=n_transits,
+            detector=fields["detector"],
+        ))
+
+        # Mask a window twice the fitted duration around each transit and search
+        # again. Deleting points is exact for both detectors (BLS/TLS 1.32 accept
+        # irregular sampling). For TLS use its own transit_mask, as specified.
+        if active.startswith("tls") and tls_imports is not None:
+            mask = tls_imports[1](time_all, fields["period"],
+                                  2.0 * fields["duration"], fields["t0"])
+            keep &= ~np.asarray(mask, dtype=bool)
+        else:
+            keep &= ~_mask_in_transit(time_all, fields["period"], fields["t0"],
+                                      2.0 * fields["duration"])
+
+    runtime = _time.perf_counter() - started
+    print(f"[detect] search_candidates: {len(candidates)} candidate(s), "
+          f"{runtime:.2f}s total", flush=True)
+    return SearchResult(candidates=candidates, periods=periods_out,
+                        power=power_out, detector_used=active, runtime_s=runtime)
