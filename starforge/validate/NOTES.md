@@ -109,3 +109,13 @@ statistic identifiers; old likelihood/SDE checkpoints cannot resume as SNR.
 The accuracy output distinguishes period_search_recovery before the FAP gate
 from accepted recall, and adds statistic_threshold/statistic_name. sde_threshold
 is a documented compatibility alias. The 1% operating point is unchanged.
+
+The final comparison excludes all development-pilot trial IDs 0–47. Both methods
+use trial IDs 48–2047 with master seed 0: 1000 calibration and 1000 test streams.
+`--null-trial-offset 48` retains only identical already-computed seeded trials
+and generates their replacements. The checkpoint records excluded IDs, retained
+count, previous experiment and previous checkpoint SHA256. Configuration, source,
+seed or statistic changes still reject resume; offset cannot move backwards.
+Legacy GP sde_top is exactly its calibrated statistic, so retained GP rows are
+lifted into the explicit statistic columns without altering values. The selected
+BLS statistic and all injection cases are unchanged by pilot exclusion.

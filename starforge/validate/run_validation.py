@@ -70,6 +70,8 @@ def parse_args(argv=None):
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--detector", default="auto")
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--null-trial-offset", type=int, default=0,
+                        help="first seeded null trial ID; exclude development pilot streams")
     parser.add_argument("--null-mode", choices=["inverted", "gp_parametric"], default="inverted")
     parser.add_argument("--max-points", type=int, default=None)
     parser.add_argument("--protect-margin", type=float, default=.25)
@@ -128,7 +130,7 @@ def main(argv=None) -> int:
         null_table = build_gp_null_table([str(row["star_id"]) for row in quiet],
             str(quiet[0]["mission"]), pipeline_fn, cfg, n_trials=args.n_null,
             seed=args.seed, n_jobs=args.n_jobs, offline=args.offline,
-            checkpoint=out / "null_table.parquet")
+            checkpoint=out / "null_table.parquet", trial_offset=args.null_trial_offset)
         held_out = null_table[null_table["split"] == "test"]
         calibration = null_table[null_table["split"] == "calibration"]
         import pandas as pd

@@ -95,15 +95,15 @@ def _gp_null_row(star, mission, trial_id, seed, cache_dir, offline, config_json,
 
 def build_gp_null_table(star_ids, mission, pipeline_fn, cfg, n_trials=2000, seed=0,
                         cache_dir='data/cache', n_jobs=1, offline=False,
-                        checkpoint=None, batch_size=16):
+                        checkpoint=None, batch_size=16, trial_offset=0):
     """Bounded, resumable independent streams; half calibration, half held out."""
     from ..data.loader import load_star
     from joblib import Parallel, delayed, parallel_config
     import importlib.metadata
 
     bases = list(dict.fromkeys(star_ids))
-    if not bases or n_trials < 2 or n_jobs < 1 or batch_size < 1:
-        raise ValueError('quiet bases, >=2 trials and positive jobs/batch size are required')
+    if not bases or n_trials < 2 or n_jobs < 1 or batch_size < 1 or trial_offset < 0:
+        raise ValueError('quiet bases, >=2 trials, positive jobs/batch size and nonnegative offset are required')
     if cfg.detector not in ('tls_gp','bls'):
         raise ValueError('GP-noise calibration requires an explicit tls_gp or bls detector')
     config = asdict(cfg)
@@ -124,16 +124,39 @@ def build_gp_null_table(star_ids, mission, pipeline_fn, cfg, n_trials=2000, seed
                           generator_tls_version=importlib.metadata.version('transitleastsquares'),
                           generator_source=json.loads(importlib.metadata.distribution('transitleastsquares').read_text('direct_url.json') or '{}'),
                           detector_implementation=BLS_IMPLEMENTATION)
+    if trial_offset:
+        experiment['trial_offset'] = int(trial_offset)
     checkpoint = Path(checkpoint) if checkpoint else None
     table = pd.DataFrame()
     if checkpoint and checkpoint.exists():
         table = pd.read_parquet(checkpoint)
-        if table.attrs.get('experiment') != experiment:
-            raise ValueError('null checkpoint differs in data, configuration, seed, detector or trial count')
+        previous = table.attrs.get('experiment', {})
+        old_offset = int(previous.get('trial_offset', 0))
         if table['trial_id'].duplicated().any():
             raise ValueError('duplicate null trial IDs in checkpoint')
+        if not table.trial_id.between(old_offset, old_offset+int(previous.get('n_trials',0))-1).all():
+            raise ValueError('null checkpoint has trial IDs outside its declared experiment')
+        if previous != experiment:
+            unchanged = {k:v for k,v in previous.items() if k != 'trial_offset'} == {
+                k:v for k,v in experiment.items() if k != 'trial_offset'}
+            if not unchanged or trial_offset <= old_offset:
+                raise ValueError('null checkpoint differs in data, configuration, seed, detector or trial count')
+            # Identical seeded trials retain their meaning. Exclude development
+            # streams and generate replacements, never relabel their outcomes.
+            excluded = table.loc[table.trial_id < trial_offset, 'trial_id'].tolist()
+            table = table[table.trial_id.between(trial_offset, trial_offset+n_trials-1)].copy()
+            table.attrs['resume_migration'] = dict(previous_experiment=previous,
+                previous_checkpoint_sha256=hashlib.sha256(checkpoint.read_bytes()).hexdigest(),
+                excluded_trial_ids=excluded, retained_trials=len(table),
+                reason='Exclude development-pilot streams; unchanged seeded generator and statistic')
+        if cfg.detector == 'tls_gp':
+            # Legacy GP rows already store exactly this statistic as sde_top.
+            table['statistic_top'] = (table['statistic_top'].fillna(table.sde_top)
+                                     if 'statistic_top' in table else table.sde_top)
+            table['statistic_name'] = statistic_name('tls_gp')
+    resume_migration = table.attrs.get('resume_migration')
     completed = set(table['trial_id']) if len(table) else set()
-    pending = [i for i in range(n_trials) if i not in completed]
+    pending = [i for i in range(trial_offset, trial_offset+n_trials) if i not in completed]
     with parallel_config(backend='loky',inner_max_num_threads=1):
         workers = Parallel(n_jobs=n_jobs)
         for offset in range(0,len(pending),batch_size):
@@ -143,6 +166,8 @@ def build_gp_null_table(star_ids, mission, pipeline_fn, cfg, n_trials=2000, seed
             table = pd.concat([table,pd.DataFrame(rows)],ignore_index=True)
             table = table.sort_values('trial_id').reset_index(drop=True)
             table.attrs['experiment'] = experiment
+            if resume_migration:
+                table.attrs['resume_migration'] = resume_migration
             if checkpoint:
                 checkpoint.parent.mkdir(parents=True,exist_ok=True)
                 temporary = checkpoint.with_suffix('.partial.parquet')
