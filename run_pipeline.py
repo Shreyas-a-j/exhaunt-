@@ -76,9 +76,11 @@ def load_null_sde(path, detector=None, config=None, mission=None):
                 return []
             version = importlib.metadata.version(package)
             if detector == "bls":
-                from starforge.detect.search import BLS_IMPLEMENTATION
-                if experiment.get("detector_implementation") != BLS_IMPLEMENTATION:
-                    print("[warn] BLS null grid/objective differs; FAP remains uncalibrated")
+                from starforge.detect.search import BLS_IMPLEMENTATION, statistic_name
+                if (experiment.get("detector_implementation") != BLS_IMPLEMENTATION
+                        or experiment.get("calibration_statistic") != statistic_name(detector)
+                        or "statistic_top" not in frame):
+                    print("[warn] BLS null grid/objective/statistic differs; FAP remains uncalibrated")
                     return []
             if experiment.get("detector_version") != version:
                 print("[warn] null version differs from the installed detector; FAP remains uncalibrated")
@@ -88,7 +90,7 @@ def load_null_sde(path, detector=None, config=None, mission=None):
                 print("[warn] null table has no detector provenance; FAP remains uncalibrated")
                 return []
             frame = frame[frame["detector"] == detector]
-        column = "sde_top" if "sde_top" in frame else frame.columns[0]
+        column = "statistic_top" if "statistic_top" in frame else "sde_top"
         return [float(x) for x in frame[column].dropna().tolist() if np.isfinite(float(x))]
     except Exception as exc:  # noqa: BLE001 - a bad null table must not kill the run
         print(f"[warn] could not read null table {path}: {exc}")
@@ -271,7 +273,8 @@ def parse_args(argv=None):
     parser.add_argument("--protect-margin", type=float, default=.25)
     parser.add_argument("--period-min", type=float, default=.5)
     parser.add_argument("--period-max", type=float, default=None)
-    parser.add_argument("--sde-min", type=float, default=7.)
+    parser.add_argument("--sde-min", type=float, default=7.,
+                        help="extraction cut: residual-scaled depth SNR for BLS, SDE for TLS; empirical FAP remains separate")
     parser.add_argument("--far", type=float, default=.01)
     parser.add_argument("--author", default=None, help="K2 author, e.g. EVEREST")
     parser.add_argument("--null", default=None,

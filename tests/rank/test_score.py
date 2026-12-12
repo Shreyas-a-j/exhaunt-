@@ -98,3 +98,15 @@ def test_fewer_than_three_events_cannot_enter_primary_ranking():
     assert ranked==[primary] and primary.rank==1
     assert few.rank==0 and 'outside primary ranking' in few.notes
     assert np.isfinite(few.fap)
+
+
+def test_bls_fap_and_interval_use_depth_snr_not_diagnostic_sde():
+    c = make(sde=100.)
+    c.detector, c.snr = 'bls', 5.
+    null = np.arange(10.)
+    score_and_rank([c], null)
+    assert c.fap == pytest.approx(6/11)
+    assert (c.fap_lo, c.fap_hi) == pytest.approx(fap_interval(5., null))
+    c.snr = 100.
+    score_and_rank([c], null)
+    assert c.fap == pytest.approx(1/11)
