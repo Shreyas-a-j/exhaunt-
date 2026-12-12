@@ -20,7 +20,7 @@ def test_parse_args_defaults_match_the_documented_options():
     assert args.detector == "auto"
 
 
-def test_cli_writes_accuracy_and_null_outputs_offline(tmp_path):
+def test_cli_writes_accuracy_and_null_outputs_offline(tmp_path, fixture_loader):
     out = tmp_path / "results"
     code = main(["--offline", "--out", str(out), "--n-planets", "1", "--n-eb", "1",
                  "--n-quiet", "1", "--n-null", "2", "--n-injection-per-cell", "1",

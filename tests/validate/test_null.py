@@ -5,7 +5,6 @@ import numpy as np
 import pytest
 
 from starforge.contracts import (Candidate, CleanLC, SearchResult, StarResult)
-from starforge.data.loader import load_star
 from starforge.validate.null import build_null_table, invert_flux
 
 
@@ -33,8 +32,9 @@ def _broken_pipeline(lc):
     return _pipeline(lc)
 
 
-def test_invert_flux_flips_about_one_without_touching_time_or_errors():
-    lc = load_star("KIC 11904151", "kepler", offline=True, max_points=50)
+def test_invert_flux_flips_about_one_without_touching_time_or_errors(
+        fixture_loader):
+    lc = fixture_loader("KIC 11904151", "kepler", max_points=50)
     inverted = invert_flux(lc)
     assert inverted is not lc
     assert np.allclose(inverted.flux, 2.0 - lc.flux)
@@ -44,7 +44,7 @@ def test_invert_flux_flips_about_one_without_touching_time_or_errors():
     assert "null_mode" not in lc.meta
 
 
-def test_null_table_has_the_frozen_columns_and_keeps_the_top_sde():
+def test_null_table_has_the_frozen_columns_and_keeps_the_top_sde(fixture_loader):
     table = build_null_table(["A", "B"], "kepler", _pipeline, n_jobs=1)
     assert list(table.columns) == ["star_id", "mode", "sde_top", "period_top",
                                    "n_candidates", "detector"]
@@ -56,23 +56,24 @@ def test_null_table_has_the_frozen_columns_and_keeps_the_top_sde():
     assert set(table["detector"]) == {"fake"}
 
 
-def test_null_table_uses_zero_when_no_candidate_is_returned():
+def test_null_table_uses_zero_when_no_candidate_is_returned(fixture_loader):
     table = build_null_table(["A"], "kepler", _empty_pipeline, n_jobs=1)
     assert table.loc[0, "sde_top"] == 0.0
     assert np.isnan(table.loc[0, "period_top"])
     assert table.loc[0, "n_candidates"] == 0
 
 
-def test_null_table_supports_plain_mode_for_quiet_stars():
+def test_null_table_supports_plain_mode_for_quiet_stars(fixture_loader):
     table = build_null_table(["A"], "kepler", _pipeline, mode="plain", n_jobs=1)
     assert list(table["mode"]) == ["plain"]
     assert table.loc[0, "sde_top"] == 8.5
 
 
-def test_null_table_skips_failed_stars_and_unknown_modes():
+def test_null_table_skips_failed_stars_and_unknown_modes(fixture_loader):
     table = build_null_table(["A", "BROKEN"], "kepler", _broken_pipeline, n_jobs=1)
     assert list(table["star_id"]) == ["A"]
     table = build_null_table(["A"], "kepler", _pipeline, mode="bogus", n_jobs=1)
     assert table.empty
     assert list(table.columns) == ["star_id", "mode", "sde_top", "period_top",
                                    "n_candidates", "detector"]
+

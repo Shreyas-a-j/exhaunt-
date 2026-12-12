@@ -106,7 +106,7 @@ def _fake_result(lc):
                                    "fake"), [candidate])
 
 
-def test_injection_recovery_records_injected_and_candidate_values():
+def test_injection_recovery_records_injected_and_candidate_values(fixture_loader):
     table = injection_recovery(["A"], "kepler",
                                {"period": [5.0], "depth": [0.003]},
                                _fake_result, n_per_cell=1, seed=3, n_jobs=1)
@@ -128,7 +128,7 @@ def _broken_result(lc):
     raise RuntimeError("simulated pipeline failure")
 
 
-def test_injection_recovery_survives_a_failed_run():
+def test_injection_recovery_survives_a_failed_run(fixture_loader):
     table = injection_recovery(["A"], "kepler",
                                {"period": [5.0], "depth": [0.003]},
                                _broken_result, n_per_cell=1, seed=3, n_jobs=1)

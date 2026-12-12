@@ -33,7 +33,7 @@ def _pair_fn(lc, s1, s2, cfg):
     return PairResult(lam=2.5, dP_hat=0.003, signal_lost=False, runtime_s=0.1)
 
 
-def test_run_pair_controls_records_the_frozen_columns():
+def test_run_pair_controls_records_the_frozen_columns(fixture_loader):
     specs = make_pair_specs(2, 1, 0.0048, 9.4883, 0.15, 0.14, 0.002, 0.0015, seed=5)
     table = run_pair_controls(["A", "B"], "kepler", specs, _pair_fn, n_jobs=1)
     assert list(table.columns) == CONTROL_COLUMNS
@@ -47,7 +47,7 @@ def test_run_pair_controls_records_the_frozen_columns():
     assert np.all(table["snr"] > 0.0)
 
 
-def test_run_pair_controls_skips_a_failed_spec_without_stopping():
+def test_run_pair_controls_skips_a_failed_spec_without_stopping(fixture_loader):
     specs = make_pair_specs(1, 1, 0.0048, 9.4883, 0.15, 0.14, 0.002, 0.0015, seed=1)
 
     def pair_fn(lc, s1, s2, cfg):

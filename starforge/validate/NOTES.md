@@ -17,7 +17,9 @@ Do not edit the other owner's file. Keep each entry short:
 
 ## Measured facts
 
-- `python -m pytest tests/validate -q` -> 25 passed (the `network` test is deselected).
+- `python -m pytest tests/validate -q` -> 32 passed (the `network` test is deselected).
+- `tests/validate/conftest.py` monkeypatches `starforge.data.loader.load_star` to the
+  committed fixture, so owner D's tests never need a cache or the network.
 - `python -m starforge.validate.run_validation --offline --out <tmp> --n-planets 1
   --n-eb 1 --n-quiet 1 --n-null 2 --n-injection-per-cell 1` wrote `accuracy.json`,
   `null_table.parquet` and `injection_recovery.parquet`; pipeline time was 0.00 s per
