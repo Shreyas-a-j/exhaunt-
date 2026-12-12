@@ -44,11 +44,28 @@ def available_runs():
         pass
     if (RESULTS_DIR / "bls/candidates.json").exists():
         runs["Standard BLS"] = "bls"
+    index = _run_index()
+    if 'tls_gp' in index:
+        runs.pop('Primary run', None)
+        runs['TLS + GP'] = index['tls_gp']
+    if 'bls' in index:
+        runs['Standard BLS'] = index['bls']
     return runs
 
 
+def _run_index():
+    try:
+        index = json.loads((RESULTS_DIR/'run_index.json').read_text())
+        return {key:value for key,value in index.items() if key in ('tls_gp','bls')
+                and isinstance(value,str) and value.startswith('runs/')
+                and (RESULTS_DIR/value).resolve().is_relative_to(RESULTS_DIR.resolve())
+                and (RESULTS_DIR/value/'run_manifest.json').is_file()}
+    except (OSError,ValueError,TypeError,AttributeError):
+        return {}
+
+
 def select_run(subdir):
-    if subdir not in ("", "bls"):
+    if subdir not in ('', 'bls', *_run_index().values()):
         raise ValueError("unknown saved run")
     _RUN_SUBDIR.set(subdir)
 
@@ -87,12 +104,17 @@ def load_detector_comparison() -> dict | None:
 
 
 def load_pair_summary() -> dict | None:
-    return load_json("pair_summary.json")
+    path = (STUB_DIR if is_stub() else RESULTS_DIR) / 'pair_summary.json'
+    try:
+        return json.loads(path.read_text())
+    except (OSError,ValueError):
+        return None
 
 
 def load_table(name):
     """Optional parquet table; None when absent or pandas/pyarrow is unavailable."""
-    path = results_dir() / name
+    folder = (STUB_DIR if is_stub() else RESULTS_DIR) if name in ('pair_profile.parquet','pair_controls.parquet') else results_dir()
+    path = folder / name
     if not path.exists():
         return None
     try:
