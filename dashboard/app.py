@@ -114,11 +114,17 @@ def _figure(figure):
 
 def _few_event_section():
     few = da.load_few_event_candidates()
-    if few:
-        with st.expander(f"Few-event signals — outside primary ranking ({len(few)})"):
-            st.info("Fewer than three observed events cannot enter the primary ranked list. These stored signals are reported separately for follow-up.")
+    known = bool(few) or da.load_json("few_event_candidates.json") is not None
+    label = f"Few-event signals — outside primary ranking ({len(few)})" if known else "Few-event signals — outside primary ranking"
+    with st.expander(label):
+        st.caption("Fewer than three observed events cannot enter the primary ranked list.")
+        if few:
             st.dataframe(_leaderboard_table(few).drop(columns="Rank"), hide_index=True,
                          width="stretch")
+        elif known:
+            st.caption("No few-event signals were saved in this run.")
+        else:
+            st.info("This older result set does not include a separate few-event artifact.")
 
 
 def page_leaderboard(candidates):
