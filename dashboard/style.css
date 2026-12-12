@@ -1,7 +1,7 @@
 /* Native Streamlit controls keep their keyboard and theme behavior. */
 [data-testid="stMainBlockContainer"] {
-  max-width: 1320px;
-  padding-top: 2.4rem;
+  max-width: 1600px;
+  padding-top: 1.8rem;
   padding-bottom: 3rem;
 }
 h1 { font-size: clamp(1.8rem, 3vw, 2.5rem) !important; letter-spacing: -.035em; text-wrap: balance; }
