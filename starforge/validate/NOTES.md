@@ -18,6 +18,7 @@ Do not edit the other owner's file. Keep each entry short:
 ## Measured facts
 
 - `python -m pytest tests/validate -q` -> 32 passed (the `network` test is deselected).
+- `python -m pytest -q` -> 123 passed with the upstream loader/cleaner installed.
 - `tests/validate/conftest.py` monkeypatches `starforge.data.loader.load_star` to the
   committed fixture, so owner D's tests never need a cache or the network.
 - `python -m starforge.validate.run_validation --offline --out <tmp> --n-planets 1

@@ -245,7 +245,7 @@ def _one_injection(task: dict) -> dict | None:
             "sde": float(best.sde) if best is not None else float("nan"),
             "cand_period": float(best.period) if best is not None else float("nan"),
             "cand_depth": float(best.depth) if best is not None else float("nan"),
-            "seed": int(task["rng_epoch"] * 1_000_003),
+            "seed": int(task["seed"]),
         }
     except Exception as exc:  # noqa: BLE001 - one failed injection must not stop the run
         LOG.warning("injection failed for %s: %s", task.get("star_id"), exc)
@@ -297,6 +297,7 @@ def injection_recovery(star_ids, mission, grid, pipeline_fn, n_per_cell=3, seed=
                         "rng_epoch": float(rng.random()),
                         "pipeline_fn": pipeline_fn,
                         "cache_dir": cache_dir,
+                        "seed": int(seed),
                     })
                     index += 1
 

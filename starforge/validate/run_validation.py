@@ -93,10 +93,21 @@ def main(argv=None) -> int:
     def pipeline_fn(lc):
         return process_star(lc, cfg)
 
-    null_ids = [str(row["star_id"]) for row in _null_order(truth_rows)][:max(0, args.n_null)]
     mission = str(truth_rows[0]["mission"])
-    null_table = build_null_table(null_ids, mission, pipeline_fn, mode="inverted",
-                                  cache_dir=cache_dir, n_jobs=args.n_jobs)
+    null_groups: dict[str, list[str]] = {}
+    for row in _null_order(truth_rows)[:max(0, args.n_null)]:
+        null_groups.setdefault(str(row["mission"]), []).append(str(row["star_id"]))
+    if null_groups:
+        import pandas as pd
+
+        null_table = pd.concat(
+            [build_null_table(ids, null_mission, pipeline_fn, mode="inverted",
+                              cache_dir=cache_dir, n_jobs=args.n_jobs)
+             for null_mission, ids in null_groups.items()],
+            ignore_index=True)
+    else:
+        null_table = build_null_table([], mission, pipeline_fn, mode="inverted",
+                                      cache_dir=cache_dir, n_jobs=args.n_jobs)
     null_sde = (null_table["sde_top"].to_numpy()
                 if len(null_table) and "sde_top" in null_table else [])
     accuracy = evaluate_accuracy(truth, results_by_star, null_sde, far=cfg.far)
