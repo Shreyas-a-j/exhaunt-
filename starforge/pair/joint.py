@@ -147,10 +147,10 @@ def _solve_depths(cache, noise, t1, t2):
     A[0, 0] = float(c1.sum())
     A[0, 1] = A[1, 0] = -float(u1.sum())
     A[0, 2] = A[2, 0] = -float(u2.sum())
-    A[1, 1] = float(u1 @ u1)
-    A[2, 2] = float(u2 @ u2)
-    A[1, 2] = A[2, 1] = float(u1 @ u2)
-    b = np.array([float(cy.sum()), -float(u1 @ cy), -float(u2 @ cy)], dtype=float)
+    A[1, 1] = float(t1 @ u1)
+    A[2, 2] = float(t2 @ u2)
+    A[1, 2] = A[2, 1] = float(t1 @ u2)
+    b = np.array([float(cy.sum()), -float(t1 @ cy), -float(t2 @ cy)], dtype=float)
 
     best = None
     for active in ((1, 2), (1,), (2,), ()):

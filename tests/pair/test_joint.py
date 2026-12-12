@@ -76,6 +76,29 @@ def test_template_invalid_period_is_zero():
 
 
 # --------------------------------------------------------------------- fixed templates
+def test_gls_matches_dense_nonuniform_correlated_covariance():
+    time = np.arange(8.0)
+    s1 = np.array([0., 1., 0., 0., 1., 0., 0., 0.])
+    s2 = np.array([0., 0., 1., 0., 0., 1., 0., 0.])
+    covariance = np.diag(np.linspace(0.4, 2., time.size))
+    covariance += 0.1 * np.exp(-np.abs(time[:, None] - time[None, :]))
+    design = np.column_stack([np.ones(time.size), -s1, -s2])
+    y = design @ np.array([0.02, 0.2, 0.1]) + np.array([.01, -.02, .03, 0, -.01, .02, 0, -.01])
+
+    class DenseNoise:
+        logdet = np.linalg.slogdet(covariance)[1]
+
+        def solve(self, value):
+            return np.linalg.solve(covariance, value)
+
+    normal = design.T @ np.linalg.solve(covariance, design)
+    expected = np.linalg.solve(normal, design.T @ np.linalg.solve(covariance, y))
+    result = fit_joint(_clean(time, 1 + y, np.sqrt(np.diag(covariance))),
+                       DenseNoise(), s1, s2, "diff")
+    np.testing.assert_allclose(result.depths, expected[1:], rtol=1e-10)
+    np.testing.assert_allclose(result.depth_cov, np.linalg.inv(normal)[1:, 1:])
+
+
 def test_fit_joint_recovers_injected_depths_with_fixed_templates():
     time = _time()
     rng = np.random.default_rng(5)
