@@ -19,3 +19,5 @@ h2, h3 { letter-spacing: -.02em; text-wrap: balance; }
   [data-testid="stMainBlockContainer"] { padding: 1.3rem 1rem 2rem; }
   h1 { font-size: 1.8rem !important; }
 }
+/* Keep navigation discoverable when the sidebar overlays a narrow viewport. */
+[data-testid="stSidebarCollapseButton"] { visibility: visible !important; }

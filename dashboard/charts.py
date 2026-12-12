@@ -36,7 +36,7 @@ def signal(curve, stage):
     enc = {'x':{'field':'time','type':'quantitative','title':'Time (days)','scale':{'zero':False}},
            'y':{'field':'flux','type':'quantitative','title':'Relative brightness','scale':{'zero':False}},
            'color':colour,'tooltip':[{'field':'time','format':'.5f'},{'field':'flux','format':'.6f'},{'field':'status'}]}
-    marks = [{'data':{'values':values(frame)},'mark':{'type':'point','size':12,'opacity':.55,'clip':True},'encoding':enc}]
+    marks = [{'data':{'values':values(frame)},'mark':{'type':'point','aria':False,'size':12,'opacity':.55,'clip':True},'encoding':enc}]
     if stage == 'input':
         marks[0]['encoding']['shape'] = {'field':'status','type':'nominal','scale':{
             'domain':['Retained','Quality / invalid drop','Clipped bright outlier'],
@@ -70,7 +70,7 @@ def folded(curve, candidate, close=True):
     spec = {**base(320),'layer':[
         {'data':{'values':[{'lo':-.5*duration/period,'hi':.5*duration/period}]},'mark':{'type':'rect','opacity':.16,'color':'#d48a24'},
          'encoding':{'x':{'field':'lo','type':'quantitative'},'x2':{'field':'hi'}}},
-        {'data':{'values':values(frame)},'mark':{'type':'point','size':10,'opacity':.28,'color':'#9b6989','clip':True},
+        {'data':{'values':values(frame)},'mark':{'type':'point','aria':False,'size':10,'opacity':.28,'color':'#9b6989','clip':True},
          'encoding':{'x':x,'y':y,'tooltip':[{'field':'phase'},{'field':'flux'}]}},
         {'data':{'values':binned},'mark':{'type':'line','point':True,'color':'#9b437b','strokeWidth':2,'clip':True},
          'encoding':{'x':x,'y':y,'tooltip':[{'field':'phase'},{'field':'flux'},{'field':'points'}]}}]}
