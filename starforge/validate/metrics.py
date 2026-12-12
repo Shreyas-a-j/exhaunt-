@@ -273,6 +273,7 @@ def _one_injection(task: dict) -> dict | None:
             "sde": float(best.sde) if best is not None else float("nan"),
             "cand_period": float(best.period) if best is not None else float("nan"),
             "cand_depth": float(best.depth) if best is not None else float("nan"),
+            "injection_model": injected.meta.get("injection_model", "unknown"),
             "seed": int(task["seed"]),
         }
     except Exception as exc:  # noqa: BLE001 - one failed injection must not stop the run

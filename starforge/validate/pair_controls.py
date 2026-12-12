@@ -70,7 +70,11 @@ def _control_row(task: dict) -> dict | None:
 
         spec = dict(task["spec"])
         lc = load_star(task["star_id"], task["mission"], cache_dir=task["cache_dir"],
-                       offline=bool(spec.get('offline', False)), author=spec.get('author'))
+                       offline=bool(spec.get('offline', False)), author=spec.get('author'),
+                       max_points=spec.get('max_points'))
+        expected_time = spec.get('time_coordinates')
+        if expected_time and any(lc.meta.get(key) != value for key, value in expected_time.items()):
+            raise ValueError('pair control time coordinates differ from the target')
         anchor = float(np.min(lc.time))
         spec["t01"] += anchor
         spec["t02"] += anchor

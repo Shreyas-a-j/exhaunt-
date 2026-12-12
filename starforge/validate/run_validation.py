@@ -175,6 +175,7 @@ def main(argv=None) -> int:
         accuracy["calibration"]["n_test"] = len(held_out)
         accuracy["calibration"]["threshold_reuse"] = "Calibration rows rank candidates and set the threshold. The disjoint test rows are used only for held-out false-alarm evaluation."
         accuracy["calibration"]["control_interpretation"] = null_table.attrs["experiment"]["interpretation"]
+        accuracy["calibration"]["quiet_base_reuse"] = "The observed quiet benchmark stars also provide the generative noise fits. This is development reuse, not validation on independent observed stars."
 
     import pandas as pd
 
