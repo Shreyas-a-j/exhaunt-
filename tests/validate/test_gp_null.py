@@ -52,3 +52,25 @@ def test_checkpoint_resume_validates_configuration_and_seeds(tmp_path,monkeypatc
     assert calls==[0,1,2,3]
     with pytest.raises(ValueError,match='checkpoint'):
         gp_null.build_gp_null_table(['quiet'],'kepler',None,cfg,n_trials=4,seed=1,checkpoint=path)
+
+
+def test_simulated_covariance_matches_upstream_tls_state_space():
+    """Independent dense state propagation catches damped/undamped period swaps."""
+    from scipy.linalg import expm
+    from transitleastsquares import gp
+    time=np.array([0.,.13,.7,1.8,4.7,5.1])
+    errors=np.linspace(.001,.003,len(time))
+    parameters=dict(sigma=.01,period=3.1,Q0=.2,dQ=.4,f=.7,
+                    sigma_slow=.002,rho_slow=2.7,jitter=.0004)
+    upstream=gp.RotationBaseline(**parameters)._model(time,errors)
+    dense=np.diag(errors**2+parameters['jitter']**2)
+    for component in upstream.components:
+        if not hasattr(component,'w0'):  # diffuse free offset is a nuisance mean
+            continue
+        dynamics=np.array([[0.,1.],[-component.w0**2,-component.w0/component.Q]])
+        for i in range(len(time)):
+            for j in range(len(time)):
+                dense[i,j]+=(expm(dynamics*abs(time[i]-time[j]))@component.p0())[0,0]/1e6
+    model=gp_null._noise_process(time,errors,parameters)
+    lower=model.dot_tril(np.eye(len(time)))
+    np.testing.assert_allclose(lower@lower.T,dense,rtol=1e-10,atol=1e-14)

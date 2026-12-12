@@ -23,6 +23,24 @@ def data_fingerprint(lc):
                           for a in (lc.time, lc.flux, lc.flux_err))).hexdigest()
 
 
+def _noise_process(time, errors, parameters):
+    """Match TLS's three SHOs, whose rho values are *undamped* periods.
+
+    celerite2.RotationTerm uses damped periods and is not interchangeable here.
+    The diffuse free mean in TLS is a nuisance coefficient, not a random draw.
+    """
+    from celerite2 import GaussianProcess, terms
+    p = parameters
+    sigma1 = p['sigma'] / np.sqrt(1 + p['f'])
+    sigma2 = p['sigma'] * np.sqrt(p['f'] / (1 + p['f']))
+    kernel = terms.SHOTerm(sigma=sigma1, rho=p['period'], Q=.5+p['Q0']+p['dQ'])
+    kernel += terms.SHOTerm(sigma=sigma2, rho=.5*p['period'], Q=.5+p['Q0'])
+    kernel += terms.SHOTerm(sigma=p['sigma_slow'], rho=p['rho_slow'], Q=1/np.sqrt(2))
+    model = GaussianProcess(kernel, mean=0.)
+    model.compute(time, diag=np.asarray(errors)**2 + p['jitter']**2)
+    return model
+
+
 @lru_cache(maxsize=32)
 def _source_model(star, mission, cache_dir, offline, config_json):
     from celerite2 import GaussianProcess, terms
@@ -38,11 +56,7 @@ def _source_model(star, mission, cache_dir, offline, config_json):
     baseline, _ = gp.RotationBaseline.fit(clean.time, clean.flux_raw, clean.flux_err,
                                          use_threads=1, method='gradient', n_starts=1)
     parameters = {key: float(value) for key, value in baseline.as_dict().items()}
-    kernel = terms.RotationTerm(**{key: parameters[key] for key in ('sigma','period','Q0','dQ','f')})
-    kernel += terms.SHOTerm(sigma=parameters['sigma_slow'], rho=parameters['rho_slow'],
-                           Q=1/np.sqrt(2))
-    model = GaussianProcess(kernel, mean=0.)
-    model.compute(lc.time, diag=lc.flux_err**2 + parameters['jitter']**2)
+    model = _noise_process(lc.time, lc.flux_err, parameters)
     return lc, parameters, model
 
 
@@ -97,7 +111,7 @@ def build_gp_null_table(star_ids, mission, pipeline_fn, cfg, n_trials=2000, seed
                       detector_version=importlib.metadata.version('transitleastsquares'),
                       detector_source=json.loads(importlib.metadata.distribution('transitleastsquares').read_text('direct_url.json') or '{}'),
                       statistic='maximum uncensored SDE across every extraction pass',
-                      generator='celerite2 RotationTerm + slow SHOTerm + measurement errors + jitter',
+                      generator='TLS-matched three undamped-period SHOTerms + measurement errors + jitter (mapping v2)',
                       interpretation='Conditional fitted-noise simulations; repeated bases are not independent observed stars. Calibration/test streams are distinct.')
     checkpoint = Path(checkpoint) if checkpoint else None
     table = pd.DataFrame()
