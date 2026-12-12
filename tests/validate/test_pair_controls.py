@@ -1,0 +1,65 @@
+"""Offline tests for the paired-period injection controls. OWNER: D."""
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from starforge.contracts import PairResult
+from starforge.validate.pair_controls import (CONTROL_COLUMNS, make_pair_specs,
+                                              run_pair_controls)
+
+
+def test_make_pair_specs_alternates_nulls_alternatives_and_splits():
+    specs = make_pair_specs(2, 2, 0.0048, 9.4883, 0.15, 0.14, 0.002, 0.0015, seed=5)
+    assert len(specs) == 4
+    assert [spec["kind"] for spec in specs] == ["null", "null", "alt", "alt"]
+    assert [spec["split"] for spec in specs] == ["calibration", "test",
+                                                  "calibration", "test"]
+    for spec in specs:
+        assert spec["period1"] == pytest.approx(9.4883)
+        assert spec["period2"] == pytest.approx(9.4883 - spec["dP"])
+        assert spec["dP_true"] == spec["dP"]
+        offset = (spec["t02"] - spec["t01"]) / spec["period2"]
+        assert offset == pytest.approx(175.0 / 360.0)
+        assert spec["depth1"] == pytest.approx(0.002)
+        assert spec["depth2"] == pytest.approx(0.0015)
+        assert spec["duration1"] == pytest.approx(0.15)
+        assert spec["duration2"] == pytest.approx(0.14)
+    assert all(spec["dP"] == 0.0 for spec in specs[:2])
+    assert all(spec["dP"] == pytest.approx(0.0048) for spec in specs[2:])
+
+
+def _pair_fn(lc, s1, s2, cfg):
+    return PairResult(lam=2.5, dP_hat=0.003, signal_lost=False, runtime_s=0.1)
+
+
+def test_run_pair_controls_records_the_frozen_columns():
+    specs = make_pair_specs(2, 1, 0.0048, 9.4883, 0.15, 0.14, 0.002, 0.0015, seed=5)
+    table = run_pair_controls(["A", "B"], "kepler", specs, _pair_fn, n_jobs=1)
+    assert list(table.columns) == CONTROL_COLUMNS
+    assert len(table) == 3
+    assert set(table["kind"]) == {"null", "alt"}
+    assert set(table["split"]) == {"calibration", "test"}
+    assert set(table["lam"]) == {2.5}
+    assert set(table["dP_hat"]) == {0.003}
+    assert not table["signal_lost"].any()
+    assert np.all(np.isfinite(table["snr"]))
+    assert np.all(table["snr"] > 0.0)
+
+
+def test_run_pair_controls_skips_a_failed_spec_without_stopping():
+    specs = make_pair_specs(1, 1, 0.0048, 9.4883, 0.15, 0.14, 0.002, 0.0015, seed=1)
+
+    def pair_fn(lc, s1, s2, cfg):
+        if s2.period < s1.period:
+            raise RuntimeError("simulated alternative failure")
+        return PairResult(lam=1.0, dP_hat=0.0, signal_lost=False)
+
+    table = run_pair_controls(["A"], "kepler", specs, pair_fn, n_jobs=1)
+    assert list(table["kind"]) == ["null"]
+
+
+def test_empty_inputs_return_the_schema():
+    table = run_pair_controls([], "kepler", [], _pair_fn)
+    assert table.empty
+    assert list(table.columns) == CONTROL_COLUMNS
