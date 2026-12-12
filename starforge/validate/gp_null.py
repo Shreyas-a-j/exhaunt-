@@ -70,8 +70,9 @@ def _gp_null_row(star, mission, trial_id, seed, cache_dir, offline, config_json,
     simulated = LightCurve(lc.star_id, lc.mission, lc.time.copy(), flux,
                            lc.flux_err.copy(), meta)
     result = pipeline_fn(simulated)
-    if result.search.detector_used != 'tls_gp':
-        raise RuntimeError('GP calibration requires the explicit tls_gp branch for every trial')
+    expected_detector=json.loads(config_json).get('detector','tls_gp')
+    if result.search.detector_used != expected_detector:
+        raise RuntimeError('null trials must keep their explicit detector branch')
     passes = result.search.meta.get('passes', [])
     peaks = [row for row in passes if np.isfinite(row.get('sde',np.nan))]
     if not peaks:
@@ -79,7 +80,7 @@ def _gp_null_row(star, mission, trial_id, seed, cache_dir, offline, config_json,
     peak = max(peaks,key=lambda row: row['sde'])
     return dict(star_id=star, mode='gp_parametric', sde_top=float(peak['sde']),
                 period_top=float(peak['period']), n_candidates=len(result.candidates),
-                detector='tls_gp', detector_version=result.search.meta['detector_version'],
+                detector=expected_detector, detector_version=result.search.meta['detector_version'],
                 trial_id=trial_id, seed=f'{seed}:{trial_id}',
                 split='calibration' if trial_id % 2 == 0 else 'test',
                 source_data_sha256=data_fingerprint(lc),
@@ -100,19 +101,24 @@ def build_gp_null_table(star_ids, mission, pipeline_fn, cfg, n_trials=2000, seed
     bases = list(dict.fromkeys(star_ids))
     if not bases or n_trials < 2 or n_jobs < 1 or batch_size < 1:
         raise ValueError('quiet bases, >=2 trials and positive jobs/batch size are required')
-    if cfg.detector != 'tls_gp':
-        raise ValueError('GP parametric calibration requires cfg.detector=tls_gp')
+    if cfg.detector not in ('tls_gp','bls'):
+        raise ValueError('GP-noise calibration requires an explicit tls_gp or bls detector')
     config = asdict(cfg)
     config_json = json.dumps(config,sort_keys=True)
     fingerprints = {star:data_fingerprint(load_star(star,mission,cache_dir=cache_dir,
                     offline=offline,max_points=config.get('max_points'))) for star in bases}
     experiment = dict(bases=bases,mission=mission,config=config,n_trials=n_trials,
                       seed=seed,source_data_sha256=fingerprints,
-                      detector_version=importlib.metadata.version('transitleastsquares'),
-                      detector_source=json.loads(importlib.metadata.distribution('transitleastsquares').read_text('direct_url.json') or '{}'),
+                      detector_version=importlib.metadata.version('transitleastsquares' if cfg.detector=='tls_gp' else 'astropy'),
+                      detector_source=json.loads(importlib.metadata.distribution('transitleastsquares' if cfg.detector=='tls_gp' else 'astropy').read_text('direct_url.json') or '{}'),
                       statistic='maximum uncensored SDE across every extraction pass',
                       generator='TLS-matched three undamped-period SHOTerms + measurement errors + jitter (mapping v2)',
                       interpretation='Conditional fitted-noise simulations; repeated bases are not independent observed stars. Calibration/test streams are distinct.')
+    if cfg.detector=='bls':
+        from ..detect.search import BLS_IMPLEMENTATION
+        experiment.update(generator_tls_version=importlib.metadata.version('transitleastsquares'),
+                          generator_source=json.loads(importlib.metadata.distribution('transitleastsquares').read_text('direct_url.json') or '{}'),
+                          detector_implementation=BLS_IMPLEMENTATION)
     checkpoint = Path(checkpoint) if checkpoint else None
     table = pd.DataFrame()
     if checkpoint and checkpoint.exists():

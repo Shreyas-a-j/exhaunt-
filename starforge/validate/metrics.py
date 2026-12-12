@@ -7,6 +7,7 @@ measured. No number here is estimated from a model or hard-coded.
 from __future__ import annotations
 
 import logging
+import hashlib
 import math
 from datetime import date
 from statistics import NormalDist
@@ -248,6 +249,35 @@ def _solar_duration(period: float, factor: float) -> float:
             * (float(period) / PERIOD_REFERENCE_DAYS) ** (1.0 / 3.0) * float(factor))
 
 
+def _injection_outcomes(candidates, period, epoch, duration, span):
+    """Evaluate every returned signal; calibrated recovery uses a fixed 1% FAP."""
+    matches = [c for c in candidates if is_recovered(c.period, period, duration, span)]
+    accepted = [c for c in matches if np.isfinite(c.fap) and c.fap <= .01]
+    exact = [c for c in accepted if abs(c.period-period) * max(span/period,1.) <= .5*duration]
+    aligned = []
+    for c in accepted:
+        if not np.isfinite(c.t0):
+            continue
+        clock = min(c.period,period)
+        offset = abs((c.t0-epoch+.5*clock)%clock-.5*clock)
+        # Timing drift is tested separately by is_recovered; this also requires
+        # one shared event phase within half the injected duration.
+        if offset <= .5*duration:
+            aligned.append(c)
+    best = min(accepted or matches,key=lambda c:abs(c.period-period)) if matches else None
+    return dict(recovered=bool(matches), recovered_at_1pct_fap=bool(accepted),
+                exact_recovered_at_1pct_fap=bool(exact),
+                aligned_recovered_at_1pct_fap=bool(aligned),
+                matched_period=float(best.period) if best else np.nan,
+                matched_fap=float(best.fap) if best else np.nan,
+                matched_depth=float(best.depth) if best else np.nan)
+
+
+def _array_fingerprint(lc):
+    return hashlib.sha256(b''.join(np.asarray(a,float).tobytes()
+        for a in (lc.time,lc.flux,lc.flux_err))).hexdigest()
+
+
 def _one_injection(task: dict) -> dict | None:
     try:
         from ..data.loader import load_star
@@ -258,6 +288,7 @@ def _one_injection(task: dict) -> dict | None:
         t0 = float(lc.time.min() + task["rng_epoch"] * task["period"])
         injected = inject_transit(lc, task["period"], t0, task["depth"],
                                   task["duration"], task["exposure_days"])
+        injected_hash = _array_fingerprint(injected)
         result = task["pipeline_fn"](injected)
         candidates = list(getattr(result, "candidates", []) or [])
         best = max(candidates, key=lambda c: float(c.sde)
@@ -268,8 +299,11 @@ def _one_injection(task: dict) -> dict | None:
             "depth": float(task["depth"]),
             "duration": float(task["duration"]),
             "snr": float(best.snr) if best is not None else float("nan"),
-            "recovered": bool(best is not None and is_recovered(
-                best.period, task["period"], task["duration"], span)),
+            **_injection_outcomes(candidates,task["period"],t0,task["duration"],span),
+            "trial_id": int(task["trial_id"]), "epoch": t0,
+            "source_data_sha256": _array_fingerprint(lc),
+            "injected_data_sha256": injected_hash,
+            "input_points": len(lc.time),
             "sde": float(best.sde) if best is not None else float("nan"),
             "cand_period": float(best.period) if best is not None else float("nan"),
             "cand_depth": float(best.depth) if best is not None else float("nan"),
@@ -317,6 +351,7 @@ def injection_recovery(star_ids, mission, grid, pipeline_fn, n_per_cell=3, seed=
                     continue
                 for _ in range(int(n_per_cell)):
                     tasks.append({
+                        "trial_id": index,
                         "star_id": star_ids[index % len(star_ids)],
                         "mission": mission,
                         "period": period,
@@ -339,5 +374,8 @@ def injection_recovery(star_ids, mission, grid, pipeline_fn, n_per_cell=3, seed=
             delayed(_one_injection)(task) for task in tasks)
     rows = [row for row in rows if row is not None]
     columns = ["star_id", "period", "depth", "duration", "snr", "recovered", "sde",
-               "cand_period", "cand_depth", "seed"]
+               "cand_period", "cand_depth", "seed", "trial_id", "epoch", "injection_model",
+               "source_data_sha256", "injected_data_sha256", "input_points",
+               "recovered_at_1pct_fap", "exact_recovered_at_1pct_fap",
+               "aligned_recovered_at_1pct_fap", "matched_period", "matched_fap", "matched_depth"]
     return pd.DataFrame(rows, columns=columns)

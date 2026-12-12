@@ -14,7 +14,9 @@ import argparse
 import json
 import logging
 import time
+import numpy as np
 from contextlib import contextmanager
+from dataclasses import asdict
 from pathlib import Path
 
 from ..contracts import Config, to_jsonable
@@ -117,6 +119,7 @@ def main(argv=None) -> int:
     for row in _null_order(truth_rows)[:max(0, args.n_null)]:
         null_groups.setdefault(str(row["mission"]), []).append(str(row["star_id"]))
     held_out = None
+    stress = None
     if args.null_mode == "gp_parametric":
         from .gp_null import build_gp_null_table
         quiet = [row for row in truth_rows if row.get("label") == "quiet"]
@@ -128,6 +131,17 @@ def main(argv=None) -> int:
             checkpoint=out / "null_table.parquet")
         held_out = null_table[null_table["split"] == "test"]
         calibration = null_table[null_table["split"] == "calibration"]
+        import pandas as pd
+        with force_offline(bool(args.offline), args.max_points):
+            inverted = [build_null_table(ids, null_mission, pipeline_fn, mode="inverted",
+                                         cache_dir=cache_dir, n_jobs=1)
+                        for null_mission, ids in null_groups.items()]
+            plain = build_null_table([str(row["star_id"]) for row in quiet],
+                                     str(quiet[0]["mission"]), pipeline_fn, mode="plain",
+                                     cache_dir=cache_dir, n_jobs=1)
+        stress = pd.concat([*inverted, plain], ignore_index=True)
+        stress.attrs = dict(config=asdict(cfg), role="Observed quiet and inverted-curve stress checks; excluded from calibration threshold")
+        stress.to_parquet(out / "null_stress.parquet", index=False)
     else:
         with force_offline(bool(args.offline), args.max_points):
             if null_groups:
@@ -163,18 +177,22 @@ def main(argv=None) -> int:
         except Exception as exc:  # noqa: BLE001 - one star must not stop the run
             LOG.warning("pipeline failed for %s: %s", star_id, exc)
     accuracy = evaluate_accuracy(truth, results_by_star, null_sde, far=cfg.far)
-    from dataclasses import asdict
     accuracy["config"] = asdict(cfg)
     accuracy["null_mode"] = args.null_mode
     accuracy["n_null_total"] = len(null_table)
     if held_out is not None:
         from .metrics import _metric
         threshold = accuracy["sde_threshold"]
-        accuracy["held_out_false_alarm"] = _metric(
+        accuracy["held_out_false_alarm"] = (_metric(
             int((held_out["sde_top"] > threshold).sum()), len(held_out))
+            if np.isfinite(threshold) else _metric(0,0))
         accuracy["calibration"]["n_test"] = len(held_out)
         accuracy["calibration"]["threshold_reuse"] = "Calibration rows rank candidates and set the threshold. The disjoint test rows are used only for held-out false-alarm evaluation."
         accuracy["calibration"]["control_interpretation"] = null_table.attrs["experiment"]["interpretation"]
+        if stress is not None:
+            accuracy["null_stress_by_mode"] = {mode: _metric(int((rows["sde_top"] > threshold).sum()), len(rows))
+                if np.isfinite(threshold) else _metric(0,0)
+                for mode, rows in stress.groupby("mode")}
         accuracy["calibration"]["quiet_base_reuse"] = "The observed quiet benchmark stars also provide the generative noise fits. This is development reuse, not validation on independent observed stars."
 
     import pandas as pd

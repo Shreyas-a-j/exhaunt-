@@ -60,3 +60,18 @@ def test_is_recovered_uses_the_accumulated_timing_tolerance():
     assert not is_recovered(5.005, 5.0, 0.12, 70.0)  # drift 0.070
     # The same absolute offset is more forgiving at the 2x alias.
     assert is_recovered(10.004, 5.0, 0.12, 70.0)    # drift 0.028
+
+
+def test_injection_recovery_checks_all_signals_and_keeps_phase_and_fap_separate():
+    from starforge.validate.metrics import _injection_outcomes
+    from starforge.contracts import Candidate
+    wrong=Candidate('A',period=7.,t0=1.,sde=100.,fap=.001)
+    correct=Candidate('A',period=5.,t0=1.,sde=20.,fap=.005)
+    result=_injection_outcomes([wrong,correct],5.,1.,.1,70.)
+    assert result['recovered'] and result['exact_recovered_at_1pct_fap']
+    assert result['aligned_recovered_at_1pct_fap']
+    correct.t0=2.
+    assert not _injection_outcomes([correct],5.,1.,.1,70.)['aligned_recovered_at_1pct_fap']
+    correct.fap=.2
+    result=_injection_outcomes([correct],5.,1.,.1,70.)
+    assert result['recovered'] and not result['recovered_at_1pct_fap']

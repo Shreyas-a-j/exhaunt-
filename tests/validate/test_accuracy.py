@@ -134,7 +134,7 @@ def test_injection_recovery_records_injected_and_candidate_values(fixture_loader
     table = injection_recovery(["A"], "kepler",
                                {"period": [5.0], "depth": [0.003]},
                                _fake_result, n_per_cell=1, seed=3, n_jobs=1)
-    assert list(table.columns) == ["star_id", "period", "depth", "duration", "snr",
+    assert list(table.columns)[:10] == ["star_id", "period", "depth", "duration", "snr",
                                    "recovered", "sde", "cand_period", "cand_depth",
                                    "seed"]
     assert len(table) == 1
@@ -157,7 +157,7 @@ def test_injection_recovery_survives_a_failed_run(fixture_loader):
                                {"period": [5.0], "depth": [0.003]},
                                _broken_result, n_per_cell=1, seed=3, n_jobs=1)
     assert table.empty
-    assert list(table.columns) == ["star_id", "period", "depth", "duration", "snr",
+    assert list(table.columns)[:10] == ["star_id", "period", "depth", "duration", "snr",
                                    "recovered", "sde", "cand_period", "cand_depth",
                                    "seed"]
 

@@ -146,3 +146,29 @@ def test_cli_calibrates_after_nulls_groups_injection_missions_and_warns_once(
     output = capsys.readouterr().out
     assert output.count(", 1 candidates") == 3
     assert output.count("WARNING: loader stub detected") == 1
+
+
+def test_gp_mode_keeps_calibration_test_and_real_stress_distinct(tmp_path,monkeypatch,fixture_loader):
+    from starforge import pipeline
+    from starforge.validate import gp_null,truth,null,metrics
+    from starforge.contracts import Candidate
+    rows=pd.DataFrame([dict(star_id='planet',mission='kepler',label='planet',period=5.,duration=.1),
+                       dict(star_id='quiet',mission='kepler',label='quiet')])
+    monkeypatch.setattr(truth,'build_truth_set',lambda **kwargs:rows)
+    frame=pd.DataFrame(dict(sde_top=[1.,100.,2.,200.],split=['calibration','test']*2))
+    frame.attrs={'experiment':{'interpretation':'conditional simulations'}}
+    monkeypatch.setattr(gp_null,'build_gp_null_table',lambda *a,**kw:frame)
+    modes=[]
+    def stress(ids,mission,fn,mode,**kwargs):
+        modes.append(mode)
+        return pd.DataFrame(dict(star_id=ids,mode=[mode]*len(ids),sde_top=[4.]*len(ids)))
+    monkeypatch.setattr(null,'build_null_table',stress)
+    monkeypatch.setattr(pipeline,'process_star',lambda *a,**kw:SimpleNamespace(candidates=[]))
+    monkeypatch.setattr(metrics,'injection_recovery',lambda *a,**kw:pd.DataFrame({'recovered':[False]}))
+    assert main(['--offline','--detector','tls_gp','--null-mode','gp_parametric',
+                 '--n-null','2000','--max-points','5000','--out',str(tmp_path)])==0
+    saved=json.loads((tmp_path/'accuracy.json').read_text())
+    assert saved['n_null']==2 and saved['n_null_total']==4
+    assert saved['calibration']['n_test']==2
+    assert modes==['inverted','plain']
+    assert (tmp_path/'null_stress.parquet').exists()

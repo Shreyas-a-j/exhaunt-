@@ -29,7 +29,7 @@ def test_gp_null_trials_are_reproducible_distinct_and_held_out(monkeypatch):
 
 def test_gp_calibration_rejects_wrong_detector_before_loading():
     with pytest.raises(ValueError,match='tls_gp'):
-        gp_null.build_gp_null_table(['A'],'kepler',None,Config(detector='bls'),n_trials=2)
+        gp_null.build_gp_null_table(['A'],'kepler',None,Config(detector='tls'),n_trials=2)
 
 
 def test_checkpoint_resume_validates_configuration_and_seeds(tmp_path,monkeypatch):
