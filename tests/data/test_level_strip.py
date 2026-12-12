@@ -9,6 +9,11 @@ pytest.importorskip("matplotlib")
 from dashboard import plots  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def fixed_display_fixture(monkeypatch, tmp_path):
+    monkeypatch.setattr(da, 'RESULTS_DIR', tmp_path / 'absent')
+
+
 def stub_curve():
     candidate = da.load_candidates()[0]
     return candidate, da.load_star_curve(candidate)
