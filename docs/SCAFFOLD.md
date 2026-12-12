@@ -17,7 +17,7 @@ Nothing here is a scientific result. Every placeholder says so in its docstring.
 | `starforge/pair/noise.py`, `joint.py` | C | Stubs: identity covariance, trapezoid template, flat ΔP profile. |
 | `starforge/vet/flags.py` | D | Stub: every flag present, all `note="stub"`. Replace with real tests. |
 | `starforge/validate/*` | D | Stubs except `invert_flux`, `is_recovered`, `clopper_pearson`, `make_pair_specs` and the smooth injection helper. |
-| `starforge/decide/verdict.py` | A | Stub: always `abstain`. Replace after calibration. |
+| `starforge/decide/verdict.py` | A | **Real** fixed decision rule (Λ, 99th-percentile threshold, p-value, power, abstain below 100 nulls or power 0.8). Tests: `tests/integration/test_verdict.py`. |
 | `dashboard/*` | B | **Working shell**: leaderboard, quick check (raw/trend/cleaned/folded), flags, accuracy, case study. |
 | `fixtures/*` | A | Seeded synthetic light curves + stub results. Regenerate with `python fixtures/make_fixtures.py`. |
 | `.github/*` | A | Path guard + tests. Logins are placeholders. |

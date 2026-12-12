@@ -45,6 +45,33 @@ def test_tiers_rank_order_and_confidence():
     assert all(0.0 <= c.confidence <= 1.0 for c in ranked)
 
 
+def test_ties_are_ranked_deterministically_by_tier_fap_sde():
+    first = make(period=5.0, sde=10.0, star="A")
+    second = make(period=6.0, sde=10.0, star="B")
+    ranked = score_and_rank([second, first], np.arange(1.0, 11.0))
+    assert [c.rank for c in ranked] == [1, 2]
+    # same tier, same FAP, same SDE: order is stable, ranks are unique
+    assert len({c.rank for c in ranked}) == 2
+
+
+def test_all_flagged_land_in_the_worst_tier():
+    one = make(period=5.0, sde=12.0)
+    one.flags = {"odd_even": {"flag": True, "severity": "hard", "value": 3.0,
+                               "threshold": 3.0, "note": "odd/even"}}
+    two = make(period=7.0, sde=11.0)
+    two.flags = {"secondary": {"flag": True, "severity": "hard", "value": 5.0,
+                                "threshold": 3.0, "note": "secondary"}}
+    ranked = score_and_rank([one, two], np.arange(1.0, 11.0))
+    assert all(c.tier == "likely_fp" for c in ranked)
+    assert [c.rank for c in ranked] == [1, 2]
+
+
+def test_unanchored_null_sets_confidence_nan_and_says_so():
+    ranked = score_and_rank([make()], [])
+    assert np.isnan(ranked[0].fap_lo) and np.isnan(ranked[0].fap_hi)
+    assert "no null sample" in ranked[0].notes
+
+
 def test_harmonic_flag_uses_same_star_only():
     first = make(period=5.0, sde=11.0, star="A")
     alias = make(period=10.0, sde=9.0, star="A")
