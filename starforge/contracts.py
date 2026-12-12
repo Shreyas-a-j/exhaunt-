@@ -74,6 +74,7 @@ class SearchResult:
     power: np.ndarray                     # SDE spectrum of the first pass
     detector_used: str
     runtime_s: float = 0.0
+    meta: dict = field(default_factory=dict)  # detector version, settings, pass statistics
 
 
 @dataclass
@@ -87,6 +88,9 @@ class Config:
     sde_min: float = 7.0
     far: float = 0.01
     n_jobs: int = 1
+    max_points: Optional[int] = None      # loader limit, shared by targets and controls
+    protect_margin: float = 0.25          # additional fraction of duration beyond half-duration
+    min_primary_transits: int = 3         # fewer observed events are reported separately
 
 
 @dataclass
@@ -94,8 +98,9 @@ class StarResult:
     star_id: str
     clean: CleanLC
     search: SearchResult
-    candidates: list                      # vetted, scored, ranked list[Candidate]
+    candidates: list                      # primary vetted, scored, ranked list[Candidate]
     runtime_s: float = 0.0
+    few_event_candidates: list = field(default_factory=list)  # unranked, <3 observed events
 
 
 PipelineFn = Callable[[LightCurve], StarResult]
