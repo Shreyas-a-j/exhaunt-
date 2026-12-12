@@ -156,8 +156,9 @@ def main(argv=None) -> int:
                 null_table = build_null_table([], mission, pipeline_fn, mode="inverted",
                                               cache_dir=cache_dir, n_jobs=args.n_jobs)
         calibration = null_table
-    null_sde = (calibration["sde_top"].to_numpy()
-                if len(calibration) and "sde_top" in calibration else [])
+    column = 'statistic_top' if 'statistic_top' in calibration else 'sde_top'
+    null_sde = (calibration[column].to_numpy()
+                if len(calibration) and column in calibration else [])
 
     results_by_star = {}
     for row in truth_rows:
@@ -184,13 +185,14 @@ def main(argv=None) -> int:
         from .metrics import _metric
         threshold = accuracy["sde_threshold"]
         accuracy["held_out_false_alarm"] = (_metric(
-            int((held_out["sde_top"] > threshold).sum()), len(held_out))
+            int((held_out[column] > threshold).sum()), len(held_out))
             if np.isfinite(threshold) else _metric(0,0))
         accuracy["calibration"]["n_test"] = len(held_out)
         accuracy["calibration"]["threshold_reuse"] = "Calibration rows rank candidates and set the threshold. The disjoint test rows are used only for held-out false-alarm evaluation."
         accuracy["calibration"]["control_interpretation"] = null_table.attrs["experiment"]["interpretation"]
         if stress is not None:
-            accuracy["null_stress_by_mode"] = {mode: _metric(int((rows["sde_top"] > threshold).sum()), len(rows))
+            stress_column = 'statistic_top' if 'statistic_top' in stress else 'sde_top'
+            accuracy["null_stress_by_mode"] = {mode: _metric(int((rows[stress_column] > threshold).sum()), len(rows))
                 if np.isfinite(threshold) else _metric(0,0)
                 for mode, rows in stress.groupby("mode")}
         accuracy["calibration"]["quiet_base_reuse"] = "The observed quiet benchmark stars also provide the generative noise fits. This is development reuse, not validation on independent observed stars."
@@ -214,7 +216,7 @@ def main(argv=None) -> int:
     recovery.to_parquet(out / "injection_recovery.parquet", index=False)
 
     recall = accuracy["recall"]
-    print(f"null rows: {accuracy['n_null']}; SDE threshold: {accuracy['sde_threshold']}")
+    print(f"null rows: {accuracy['n_null']}; {accuracy['statistic_name']} threshold: {accuracy['statistic_threshold']}")
     print(f"recall: {recall['k']}/{recall['n']} = {recall['value']} "
           f"CI [{recall['ci'][0]}, {recall['ci'][1]}]")
     print(f"wrote {out / 'null_table.parquet'}, {out / 'accuracy.json'}, "

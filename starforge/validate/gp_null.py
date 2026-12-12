@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 
 from ..contracts import LightCurve
+from ..detect.search import statistic_name
 
 
 def data_fingerprint(lc):
@@ -74,11 +75,13 @@ def _gp_null_row(star, mission, trial_id, seed, cache_dir, offline, config_json,
     if result.search.detector_used != expected_detector:
         raise RuntimeError('null trials must keep their explicit detector branch')
     passes = result.search.meta.get('passes', [])
-    peaks = [row for row in passes if np.isfinite(row.get('sde',np.nan))]
+    key = 'statistic' if expected_detector == 'bls' else 'sde'
+    peaks = [row for row in passes if np.isfinite(row.get(key,np.nan))]
     if not peaks:
         raise RuntimeError('null search did not record an uncensored search statistic')
-    peak = max(peaks,key=lambda row: row['sde'])
+    peak = max(peaks,key=lambda row: row[key])
     return dict(star_id=star, mode='gp_parametric', sde_top=float(peak['sde']),
+                statistic_top=float(peak[key]), statistic_name=statistic_name(expected_detector),
                 period_top=float(peak['period']), n_candidates=len(result.candidates),
                 detector=expected_detector, detector_version=result.search.meta['detector_version'],
                 trial_id=trial_id, seed=f'{seed}:{trial_id}',
@@ -116,7 +119,9 @@ def build_gp_null_table(star_ids, mission, pipeline_fn, cfg, n_trials=2000, seed
                       interpretation='Conditional fitted-noise simulations; repeated bases are not independent observed stars. Calibration/test streams are distinct.')
     if cfg.detector=='bls':
         from ..detect.search import BLS_IMPLEMENTATION
-        experiment.update(generator_tls_version=importlib.metadata.version('transitleastsquares'),
+        experiment.update(calibration_statistic=statistic_name('bls'),
+                          statistic='maximum uncensored BLS depth SNR across every extraction pass',
+                          generator_tls_version=importlib.metadata.version('transitleastsquares'),
                           generator_source=json.loads(importlib.metadata.distribution('transitleastsquares').read_text('direct_url.json') or '{}'),
                           detector_implementation=BLS_IMPLEMENTATION)
     checkpoint = Path(checkpoint) if checkpoint else None

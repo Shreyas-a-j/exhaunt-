@@ -16,6 +16,7 @@ from statistics import NormalDist
 import numpy as np
 
 from ..contracts import Candidate, to_jsonable
+from ..detect.search import detection_statistic, statistic_name
 from .inject import inject_transit
 
 LOG = logging.getLogger(__name__)
@@ -97,8 +98,9 @@ def _candidates(results_by_star, star_id) -> list:
 
 
 def _above(candidate, threshold: float) -> bool:
-    return np.isfinite(threshold) and np.isfinite(candidate.sde) \
-        and float(candidate.sde) > float(threshold)
+    statistic = detection_statistic(candidate)
+    return np.isfinite(threshold) and np.isfinite(statistic) \
+        and statistic > float(threshold)
 
 
 def _confidence(candidate) -> float:
@@ -175,6 +177,9 @@ def evaluate_accuracy(truth, results_by_star, null_sde, far=0.01) -> dict:
 
     n_planets = labels.count("planet")
     recall = _metric(len(recovered_best), n_planets)
+    period_search_recovery = _metric(sum(any(_matches_planet(row, c)
+        for c in _candidates(results_by_star, row.get('star_id')))
+        for row in rows if row.get('label') == 'planet'), n_planets)
 
     period_hits = 0
     for candidate in recovered_best:
@@ -227,6 +232,11 @@ def evaluate_accuracy(truth, results_by_star, null_sde, far=0.01) -> dict:
         "n_null": int(nulls.size),
         "far": float(far),
         "sde_threshold": threshold,
+        "statistic_threshold": threshold,
+        "threshold_field_note": "sde_threshold is retained as a legacy alias; statistic_name identifies its units.",
+        "statistic_name": statistic_name(_detector(results_by_star)),
+        "period_search_recovery": period_search_recovery,
+        "period_search_recovery_note": "Period matches before the false-alarm gate; these are search recoveries, not accepted detections.",
         "detector": _detector(results_by_star),
         "generated": date.today().isoformat(),
         "recall": recall,
@@ -238,7 +248,7 @@ def evaluate_accuracy(truth, results_by_star, null_sde, far=0.01) -> dict:
         "calibration": dict(n_calibration=int(nulls.size),
                             minimum_resolvable_fap=1. / (nulls.size + 1) if nulls.size else None,
                             operating_point_resolved=bool(np.isfinite(threshold)),
-                            threshold_rule="strict SDE exceedance of the +1-FAP order-statistic threshold; ties are conservative",
+                            threshold_rule="strict detector-statistic exceedance of the +1-FAP order-statistic threshold; ties are conservative",
                             threshold_reuse="Calibration nulls also rank candidates; this is development calibration, not independent validation. Held-out null evaluation is recorded by the CLI when available."),
         "eb_rejected": _metric(eb_rejected, labels.count("eclipsing_binary_fp")) if np.isfinite(threshold) else _metric(0,0),
         "quiet_false_alarm": _metric(quiet_false_alarm, labels.count("quiet")) if np.isfinite(threshold) else _metric(0,0),
@@ -292,8 +302,8 @@ def _one_injection(task: dict) -> dict | None:
         injected_hash = _array_fingerprint(injected)
         result = task["pipeline_fn"](injected)
         candidates = list(getattr(result, "candidates", []) or [])
-        best = max(candidates, key=lambda c: float(c.sde)
-                   if np.isfinite(c.sde) else -np.inf) if candidates else None
+        best = max(candidates, key=lambda c: detection_statistic(c)
+                   if np.isfinite(detection_statistic(c)) else -np.inf) if candidates else None
         return {
             "star_id": task["star_id"],
             "period": float(task["period"]),

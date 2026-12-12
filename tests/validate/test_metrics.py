@@ -75,3 +75,17 @@ def test_injection_recovery_checks_all_signals_and_keeps_phase_and_fap_separate(
     correct.fap=.2
     result=_injection_outcomes([correct],5.,1.,.1,70.)
     assert result['recovered'] and not result['recovered_at_1pct_fap']
+
+
+def test_accuracy_distinguishes_period_match_from_accepted_bls_detection():
+    from starforge.contracts import Candidate
+    from starforge.validate.metrics import evaluate_accuracy
+    truth=[dict(star_id='A',label='planet',period=5.,duration=.1)]
+    c=Candidate('A',period=5.,duration=.1,n_transits=6,detector='bls',sde=1e4,snr=1.)
+    c.time_span_days=30.
+    result=evaluate_accuracy(truth,{'A':[c]},np.arange(1000.))
+    assert result['period_search_recovery']['k']==1
+    assert result['recall']['k']==0
+    assert result['statistic_name']=='bls_residual_scaled_depth_snr'
+    c.snr=1e4; c.sde=1.
+    assert evaluate_accuracy(truth,{'A':[c]},np.arange(1000.))['recall']['k']==1

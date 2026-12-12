@@ -98,3 +98,14 @@ Do not edit the other owner's file. Keep each entry short:
 - Thresholds use a conservative order statistic consistent with +1-smoothed FAP and strict exceedance. An unresolved operating point withholds threshold-dependent metrics instead of asserting a 1% result from nine scores.
 - Exact-period and harmonic-only recovery are separate, disjoint metrics with intervals. Configuration, null interpretation, threshold reuse and held-out false-alarm evaluation are explicit.
 - `/tmp/starforge-tls2-venv/bin/python -m pytest tests/validate -o addopts='-m "not network" -q'`: 48 passed, 1 network test deselected, 20.00 s. Full real calibration output will be recorded after the integrated run.
+
+## BLS depth-SNR calibration, 2026-12-13
+
+Use the C-owned named detector statistic throughout accuracy and null calibration.
+BLS v2 nulls add statistic_top/statistic_name; sde_top retains the diagnostic
+value at the selected peak. TLS still calibrates SDE and existing matching GP
+nulls retain their meaning. BLS checkpoints require the new implementation and
+statistic identifiers; old likelihood/SDE checkpoints cannot resume as SNR.
+The accuracy output distinguishes period_search_recovery before the FAP gate
+from accepted recall, and adds statistic_threshold/statistic_name. sde_threshold
+is a documented compatibility alias. The 1% operating point is unchanged.

@@ -74,3 +74,17 @@ def test_simulated_covariance_matches_upstream_tls_state_space():
     model=gp_null._noise_process(time,errors,parameters)
     lower=model.dot_tril(np.eye(len(time)))
     np.testing.assert_allclose(lower@lower.T,dense,rtol=1e-10,atol=1e-14)
+
+
+def test_bls_null_calibrates_uncensored_snr_not_diagnostic_sde(monkeypatch):
+    lc=LightCurve('quiet','kepler',np.arange(20.),np.ones(20),np.ones(20)*.01)
+    model=SimpleNamespace(dot_tril=lambda z:.01*z)
+    monkeypatch.setattr(gp_null,'_source_model',lambda *a:(lc,{},model))
+    def pipeline(data):
+        return SimpleNamespace(candidates=[],search=SimpleNamespace(detector_used='bls',
+            meta={'detector_version':'test','passes':[
+                dict(sde=100.,statistic=4.,period=5.),
+                dict(sde=2.,statistic=8.,period=3.)]}))
+    row=gp_null._gp_null_row('quiet','kepler',0,42,'cache',True,'{"detector":"bls"}',pipeline)
+    assert row['statistic_top']==8. and row['sde_top']==2.
+    assert row['period_top']==3. and row['statistic_name']=='bls_residual_scaled_depth_snr'
