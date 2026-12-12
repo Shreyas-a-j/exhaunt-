@@ -34,9 +34,10 @@ jobs:
               ["git", "show", os.environ["BASE"] + ":.github/owners.json"], text=True))
           author = os.environ["AUTHOR"]
           mine = next((v["paths"] for v in owners.values() if v["github"] == author), None)
-          # The integrator can submit a D branch, with only D paths allowed.
-          if author == owners["A"]["github"] and os.environ["HEAD_REF"].startswith("d/"):
-              mine = owners["D"]["paths"]
+          # A submission stays restricted to the owner named by its branch prefix.
+          role = os.environ["HEAD_REF"].split("/", 1)[0].upper()
+          if author == owners["A"]["github"] and role in owners:
+              mine = owners[role]["paths"]
           if mine is None:
               sys.exit(f"{author} is not listed in .github/owners.json")
           files = subprocess.check_output(

@@ -61,6 +61,18 @@ class PathGuardTests(unittest.TestCase):
     def test_delegation_requires_exact_d_prefix(self):
         self.check_guard("A", "d-other/topic", ["starforge/vet/flags.py"], False)
 
+    def test_integrator_can_submit_b_paths(self):
+        self.check_guard("A", "b/topic", ["dashboard/app.py"], True)
+
+    def test_integrator_can_submit_c_paths(self):
+        self.check_guard("A", "c/topic", ["starforge/pair/joint.py"], True)
+
+    def test_b_delegation_cannot_touch_c_paths(self):
+        self.check_guard("A", "b/topic", ["starforge/pair/joint.py"], False)
+
+    def test_c_delegation_cannot_touch_b_paths(self):
+        self.check_guard("A", "c/topic", ["dashboard/app.py"], False)
+
     def test_d_keeps_d_paths(self):
         self.check_guard("D", "d/topic", ["tests/validate/test_accuracy.py"], True)
 
