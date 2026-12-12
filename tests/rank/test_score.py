@@ -80,3 +80,11 @@ def test_harmonic_flag_uses_same_star_only():
     by_star = {(c.star_id, c.period): c for c in ranked}
     assert by_star[("A", 5.0)].flags["harmonic"]["flag"] is True
     assert by_star[("B", 5.0)].flags["harmonic"]["flag"] is False
+def test_recalibration_removes_the_uncalibrated_note():
+    from starforge.contracts import Candidate
+    from starforge.rank.score import score_and_rank
+    candidate = Candidate('A', period=5., sde=10.)
+    score_and_rank([candidate], None)
+    assert 'no null sample' in candidate.notes
+    score_and_rank([candidate], [1., 2.])
+    assert 'no null sample' not in candidate.notes

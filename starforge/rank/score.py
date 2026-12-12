@@ -104,6 +104,8 @@ def score_and_rank(cands, null_sde) -> list[Candidate]:
     cands = list(cands)
     has_null = _null_array(null_sde).size > 0
     for c in cands:
+        if has_null:
+            c.notes = (c.notes or "").replace("no null sample: FAP not calibrated", "").strip()
         c.fap = empirical_fap(c.sde, null_sde)
         c.confidence = 1.0 - c.fap if np.isfinite(c.fap) else float("nan")
         c.fap_lo, c.fap_hi = fap_interval(c.sde, null_sde)

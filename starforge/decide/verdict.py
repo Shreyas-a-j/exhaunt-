@@ -80,9 +80,9 @@ def _select(rows: list[dict], kind, split) -> list[dict]:
 
 
 def _lam_at_zero(profile: list[dict]) -> float:
-    """loglike at the dP = 0 point: the row with the smallest |dP|."""
+    """Loglike at the actual common-period null, never a nearby alternative."""
     candidates = [(abs(_number(r, "dP")), r) for r in profile]
-    candidates = [(d, r) for d, r in candidates if np.isfinite(d)]
+    candidates = [(d, r) for d, r in candidates if np.isfinite(d) and d == 0.0]
     if not candidates:
         return float("nan")
     _, row = min(candidates, key=lambda item: item[0])
@@ -150,9 +150,6 @@ def decide(profile, controls, target_snr) -> Verdict:
     null_all = [r for r in kept if r.get("kind") == "null"]
     calib_nulls = _select(kept, "null", "calibration")
     threshold_source = "null_calibration"
-    if not calib_nulls:
-        calib_nulls = null_all
-        threshold_source = "all_null_fallback"
     threshold = float("nan")
     if calib_nulls:
         threshold = float(np.quantile(_column(calib_nulls, "lam"), THRESHOLD_QUANTILE))
@@ -166,7 +163,8 @@ def decide(profile, controls, target_snr) -> Verdict:
         p_value = float((1 + exceeds) / (1 + lams.size))
 
     # ---- power from the alternative test rows, restricted to a matching SNR when asked
-    test_alts = _select(kept, "alt", "test")
+    # A lost injected alternative is a failed recovery, not a removable trial.
+    test_alts = _select(control_rows, "alt", "test")
     snr_filtered = False
     target = _number({"target_snr": target_snr}, "target_snr")
     if np.isfinite(target) and target > 0 and test_alts:
@@ -180,7 +178,8 @@ def decide(profile, controls, target_snr) -> Verdict:
     power_k = n_power = 0
     if test_alts and np.isfinite(threshold):
         lams = _column(test_alts, "lam")
-        power_k = int(np.count_nonzero(lams >= threshold))
+        detected = np.asarray([not bool(r.get('signal_lost', False)) for r in test_alts])
+        power_k = int(np.count_nonzero(np.isfinite(lams) & (lams >= threshold) & detected))
         power = float(power_k / lams.size)
         n_power = int(lams.size)
 

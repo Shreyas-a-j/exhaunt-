@@ -1,81 +1,55 @@
 # Five-minute demo
 
-Run from the repository root. Demo from the `known-good-h12` tag, not an unpinned
-working tree. Have a terminal and the dashboard open before you start.
-
-## 0. Before the audience (5 minutes earlier)
+Use the tested commit/tag recorded in `docs/RUNTIME.md`. Start the dashboard before
+presenting. A real offline run requires a populated cache; `--offline` does not
+provide a fixture-backed loader.
 
 ```bash
 source .venv/bin/activate
-pytest -q
 streamlit run dashboard/app.py
 ```
 
-Confirm: the sidebar says `results/` (or `STUB fixture results` if no run yet), the
-leaderboard loads, and the quick-check page renders all three panels.
+1. **Problem and method:** show `load → clean/protect → search → vet → empirical FAP
+   → rank`. Explain that no ML or LLM makes a scientific decision.
+2. **Quick check:** open a stored candidate and walk through input raw, distinct
+   quality/NaN and flare markers, screened raw plus fitted trend, cleaned flux,
+   and the folded/binned transit. Read the removal counts and a vetting flag.
+3. **Calibration:** show confidence with its interval. State that it is one minus
+   an empirical false-alarm probability, not a planet probability. The null sample
+   must use the detector that actually ran.
+4. **Accuracy:** read `k/n` and the interval from the generated file. Name the
+   planet/EB/quiet sample sizes and detector shown on screen. State the limits of
+   the small sample and the fact that quiet catalogue stars may hide planets.
+5. **Paired case:** show the real profile, the exact common-period reference,
+   calibration/test controls, timing requirement and verdict. Read the reason for
+   an abstention. Do not turn a likelihood ratio or a pair of dips into a claim
+   about planets, co-orbital dynamics, masses or stability.
 
-## 1. The problem (45 s)
-
-“Kepler watched ~200,000 stars. A transiting planet makes a tiny repeating dip —
-often 1 part in 1,000, sometimes less. The hard part is not finding a dip; it is
-cleaning the star’s own variability without deleting the dip, then proving the
-candidate is not an eclipsing binary, a blend, or noise.”
-
-## 2. The pipeline (60 s)
-
-Show the README diagram / `starforge/pipeline.py`:
-
-`load → clean (protect) → search → vet → empirical FAP → rank → dashboard`
-
-Say explicitly: no ML, no LLM in any scientific decision.
-
-## 3. Live run (60 s)
+## Reproduce before the audience
 
 ```bash
-python run_pipeline.py --stars configs/smoke.txt --mission kepler --offline
+python -m starforge.validate.run_validation --offline \
+  --n-planets 5 --n-eb 2 --n-quiet 2 --n-null 9 --detector bls --seed 0 --out results
+python run_pipeline.py --stars configs/validation_smoke.txt --mission kepler \
+  --detector bls --offline --null results/null_table.parquet --out results
+python run_case_study.py --star "EPIC 212700926" --mission k2 --author EVEREST \
+  --detector bls --offline --control-stars configs/case_quiet.txt \
+  --n-null 200 --n-alt 100 --n-jobs 4 --resume --out results
 ```
 
-Point at the printed per-star seconds and `results/candidates.json`. If the network or
-dependencies misbehave, use `--offline`; the fixture-backed loader still runs.
+The first online download commands are in the README. Do not start an unbounded
+calibration during the talk: use the stored completed controls or a matching
+checkpoint. `--controls results/pair_controls.parquet` validates saved provenance.
 
-## 4. Dashboard quick check (90 s)
+## Backup
 
-Open **Candidate quick check** and walk left to right:
+- Cache unavailable: show clearly labelled committed display fixtures, without
+  presenting their numbers as measured accuracy.
+- TLS slow/unavailable: use the explicit BLS run and its matching BLS null table.
+- Real results partially missing: show the app's information message; do not mix
+  fixture metrics with real candidates.
+- Case calibration insufficient: show the recorded abstention and its reason.
+- Port busy: `streamlit run dashboard/app.py --server.port 8502`.
 
-- **Input raw**: the marked points are exactly what cleaning removed (flares, bad
-  samples); nothing vanishes without a label.
-- **Screened raw + trend**: the trend followed the slow systematics, not the dips.
-- **Cleaned**: the transit survives flattening.
-- **Folded**: periodic, flat-bottomed, inside the shaded window.
-- **Flags**: which false-positive tests fired, with threshold and value.
-- **Confidence**: 1 − empirical FAP with a 95% interval; **not** a planet probability.
-
-Then switch to the eclipsing-binary candidate and show the hard flags and
-`likely_fp` tier. This is the difference between “a dip” and “a planet candidate”.
-
-## 5. Accuracy and honesty (60 s)
-
-Open **Accuracy**. Read a metric with its interval, e.g. recall `k/n` and
-`[lo, hi]`. Say which command produced it and that quiet stars may hide planets.
-
-If Layer 2 is done, open **Case study**: verdict, ΔP profile, null vs alternative Λ.
-If it is not done, say so and show the **abstain** box. Abstaining is a result.
-
-## 6. Close (15 s)
-
-“We find, vet and rank candidates; we calibrate confidence against a planet-free null;
-we show the raw, cleaned and folded evidence in one screen; and we state what
-photometry cannot tell you.”
-
-## Backup plan
-
-| Failure | Fallback |
-|---|---|
-| Network / MAST down | `--offline`, committed fixtures |
-| TLS install broken | `transitleastsquares==1.32` + wotan biweight (recorded in C's NOTES) |
-| Dashboard port busy | `streamlit run dashboard/app.py --server.port 8502` |
-| Real results missing | the dashboard automatically shows committed stub results, clearly labelled STUB |
-| Layer 2 unfinished | show the abstain page; do not improvise a verdict |
-| Projector-only | run the same script with `--out` to a temp directory and show the JSON |
-
-Never present stub accuracy as measured. Never claim a planet.
+Measured outputs, commands and limitations belong in `docs/RUNTIME.md` and the
+ignored run logs. Do not improvise a favourable result.

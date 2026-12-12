@@ -1,8 +1,45 @@
 import json
 
 import numpy as np
+import pandas as pd
+import pytest
 
 from run_pipeline import run
+
+
+def test_calibration_uses_the_detector_that_actually_ran(tmp_path, stub_loader, monkeypatch):
+    from types import SimpleNamespace
+    from starforge.contracts import Candidate, CleanLC, SearchResult
+    import run_pipeline as cli
+
+    def process(lc, cfg, null_sde=None):
+        clean = CleanLC(lc.star_id, lc.time, lc.flux, lc.flux, lc.flux_err,
+                        np.ones_like(lc.time))
+        cand = Candidate(lc.star_id, period=5., t0=1., duration=.1, sde=20.)
+        return SimpleNamespace(clean=clean, search=SearchResult([cand], np.array([5.]),
+                               np.array([20.]), 'bls'), candidates=[cand])
+
+    monkeypatch.setattr(cli, 'process_star', process)
+    null = tmp_path / 'null.parquet'
+    pd.DataFrame({'sde_top': [1000., 2000., 1., 2.],
+                  'detector': ['tls', 'tls', 'bls', 'bls']}).to_parquet(null)
+    result = run(['A'], out=tmp_path / 'out', detector='auto', offline=True,
+                 null_path=null, verbose=False)
+    assert result['candidates'][0].confidence == pytest.approx(2/3)
+    assert result['manifest']['stars'][0]['null_rows'] == 2
+
+
+def test_cli_returns_failure_when_no_star_can_be_loaded(tmp_path, monkeypatch):
+    from starforge.data import loader
+    from run_pipeline import main
+    stars = tmp_path / 'stars.txt'
+    stars.write_text('missing\n')
+
+    def missing(*a, **kw):
+        raise FileNotFoundError('missing cache')
+
+    monkeypatch.setattr(loader, 'load_star', missing)
+    assert main(['--stars', str(stars), '--offline', '--out', str(tmp_path / 'out')]) == 1
 
 
 def test_cli_run_writes_the_dashboard_contract(tmp_path, stub_loader):

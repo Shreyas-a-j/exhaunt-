@@ -9,6 +9,12 @@ from streamlit.testing.v1 import AppTest  # noqa: E402
 APP = Path(__file__).resolve().parents[2] / "dashboard" / "app.py"
 
 
+@pytest.fixture(autouse=True)
+def committed_display_fixture(monkeypatch, tmp_path):
+    from dashboard import data_access
+    monkeypatch.setattr(data_access, 'RESULTS_DIR', tmp_path / 'absent')
+
+
 def test_every_dashboard_page_renders_without_exception():
     at = AppTest.from_file(str(APP), default_timeout=60).run()
     assert not at.exception
