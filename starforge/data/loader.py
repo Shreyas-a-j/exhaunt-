@@ -45,14 +45,20 @@ def _download(star_id, mission, author):
             f"lightkurve found no {mission} long-cadence light curve for {star_id!r} "
             f"(author={author!r})."
         )
-    collection = search.download_all()
+    collection = search.download_all(quality_bitmask="none")
+    error_source = "flux_err"
+    for part in collection:
+        # EVEREST publishes FRAW_ERR but Lightkurve's corrected flux_err is NaN.
+        if not np.any(np.isfinite(part.flux_err)) and "fraw_err" in part.colnames:
+            part.flux_err = part["fraw_err"]
+            error_source = "FRAW_ERR"
     lc = collection.stitch()
 
     time = np.asarray(lc.time.value, dtype=float)
     flux = np.asarray(lc.flux.value, dtype=float)
     flux_err = np.asarray(lc.flux_err.value, dtype=float)
     quality = np.asarray(getattr(lc, "quality", np.zeros(time.size)), dtype=float)
-    product = str(lc.meta.get("PRODUCT", "PDCSAP_FLUX"))
+    product = str(lc.meta.get("FLUX_ORIGIN", lc.meta.get("PRODUCT", "FLUX")))
     finite = np.isfinite(time)
     cadence = float(np.median(np.diff(time[finite]))) if finite.sum() > 1 else float("nan")
     return {
@@ -66,6 +72,7 @@ def _download(star_id, mission, author):
         "product": product,
         "cadence_days": cadence,
         "download_date": datetime.now(timezone.utc).date().isoformat(),
+        "flux_err_source": error_source,
     }
 
 
@@ -102,7 +109,8 @@ def load_star(star_id, mission, cache_dir="data/cache", author=None, offline=Fal
         started = _time.perf_counter()
         payload = _download(star_id, mission, author)
         path.parent.mkdir(parents=True, exist_ok=True)
-        np.savez_compressed(path, **{key: payload[key] for key in _CACHE_KEYS})
+        np.savez_compressed(path, **{key: payload[key] for key in _CACHE_KEYS},
+                            flux_err_source=payload.get("flux_err_source", "flux_err"))
         seconds = _time.perf_counter() - started
         print(f"[download] {star_id} ({mission}): "
               f"{np.asarray(payload['time']).size} rows in {seconds:.1f}s -> {path}")
@@ -163,6 +171,7 @@ def load_star(star_id, mission, cache_dir="data/cache", author=None, offline=Fal
         "input_flux": input_flux,
         "keep_quality_nan": keep_quality_nan,
         "cached": cached,
+        "flux_err_source": _scalar(payload.get("flux_err_source"), "flux_err"),
     }
     return LightCurve(star_id=star_id, mission=mission, time=time, flux=flux,
                       flux_err=flux_err, meta=meta)

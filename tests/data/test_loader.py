@@ -107,6 +107,29 @@ def test_unknown_mission_is_rejected(tmp_path):
         loader.load_star("KIC 1", "jwst", cache_dir=tmp_path)
 
 
+def test_everest_download_preserves_quality_and_uses_published_raw_errors(monkeypatch):
+    import lightkurve as lk
+
+    part = lk.LightCurve(time=[1., 2., 3.], flux=[100., 110., 90.],
+                        flux_err=[np.nan] * 3)
+    part['fraw_err'] = [1., 2., 3.]
+    part['quality'] = [0, 1, 0]
+
+    class Search:
+        def __len__(self):
+            return 1
+
+        def download_all(self, **kwargs):
+            assert kwargs['quality_bitmask'] == 'none'
+            return lk.LightCurveCollection([part])
+
+    monkeypatch.setattr(lk, 'search_lightcurve', lambda *a, **kw: Search())
+    payload = loader._download('EPIC 1', 'k2', 'EVEREST')
+    np.testing.assert_allclose(payload['flux_err'], [.01, .02, .03])
+    assert list(payload['quality']) == [0, 1, 0]
+    assert payload['flux_err_source'] == 'FRAW_ERR'
+
+
 @pytest.mark.network
 def test_real_download_is_sorted_and_normalised(tmp_path):
     lc = loader.load_star("KIC 11904151", "kepler", cache_dir=tmp_path)

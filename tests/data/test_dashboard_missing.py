@@ -1,5 +1,6 @@
 """Missing-file behaviour of the dashboard data helpers (no Streamlit needed)."""
 import json
+import numpy as np
 
 import pytest
 
@@ -40,3 +41,26 @@ def test_missing_star_curve_returns_none(results_dir):
 def test_missing_optional_table_returns_none(results_dir):
     (results_dir / "candidates.json").write_text(json.dumps([]))
     assert da.load_table("pair_profile.parquet") is None
+
+
+def test_partial_real_results_do_not_show_stub_accuracy(results_dir):
+    (results_dir / 'accuracy.json').write_text('{"n_planets": 5}')
+    assert not da.is_stub()
+    assert da.load_candidates() == []
+    assert da.load_accuracy()['n_planets'] == 5
+
+
+def test_corrupt_and_incomplete_star_files_return_none(results_dir):
+    (results_dir / 'candidates.json').write_text('[]')
+    stars = results_dir / 'stars'
+    stars.mkdir()
+    path = stars / 'a.npz'
+    path.write_bytes(b'not an npz')
+    assert da.load_star_curve({'star_id': 'A'}) is None
+    np.savez(path, time=[1., 2.], flux_raw=[1.])
+    assert da.load_star_curve({'star_id': 'A'}) is None
+
+
+def test_depth_column_uses_fraction_to_ppm_conversion():
+    from dashboard.app import _leaderboard_table
+    assert _leaderboard_table([{'depth': .003}]).iloc[0]['Depth (ppm)'] == '3000'

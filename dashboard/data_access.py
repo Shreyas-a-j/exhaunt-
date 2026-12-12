@@ -18,7 +18,8 @@ STUB_DIR = ROOT / "fixtures" / "stub_results"
 
 def results_dir() -> Path:
     """Real results when they exist, otherwise the committed dashboard fixture."""
-    if (RESULTS_DIR / "candidates.json").exists():
+    if any((RESULTS_DIR / name).exists() for name in
+           ("candidates.json", "accuracy.json", "pair_summary.json")):
         return RESULTS_DIR
     return STUB_DIR
 
@@ -73,9 +74,18 @@ def load_star_curve(candidate: dict):
     path = results_dir() / "stars" / f"{star_slug(candidate)}.npz"
     if not path.exists():
         return None
-    with np.load(path) as data:
-        return {key: np.asarray(data[key], dtype=int if key == "stage" else float)
-                for key in data.files}
+    try:
+        with np.load(path, allow_pickle=False) as data:
+            curve = {key: np.asarray(data[key], dtype=int if key == "stage" else float)
+                     for key in data.files}
+        required = ("time", "flux_raw", "flux_flat")
+        if any(key not in curve for key in required):
+            return None
+        if any(curve[key].shape != curve["time"].shape for key in required):
+            return None
+        return curve
+    except (OSError, ValueError, EOFError):
+        return None
 
 
 LEVEL_KEYS = ("time_in", "flux_in", "stage")

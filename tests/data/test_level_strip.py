@@ -9,6 +9,11 @@ pytest.importorskip("matplotlib")
 from dashboard import plots  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def fixed_display_fixture(monkeypatch, tmp_path):
+    monkeypatch.setattr(da, 'RESULTS_DIR', tmp_path / 'absent')
+
+
 def stub_curve():
     candidate = da.load_candidates()[0]
     return candidate, da.load_star_curve(candidate)
@@ -56,3 +61,15 @@ def test_level_counts_fall_back_to_stage_when_scalars_missing():
     assert counts["n_quality"] == int(np.sum(stripped["stage"] == 1))
     assert counts["n_nan"] == 0
     assert counts["n_clipped"] == int(np.sum(stripped["stage"] == 2))
+
+
+def test_zero_epoch_folds_and_removed_points_have_distinct_markers():
+    candidate, curve = stub_curve()
+    candidate = dict(candidate, t0=0.)
+    curve = dict(curve, flux_in=curve['flux_in'].copy())
+    curve['flux_in'][np.flatnonzero(curve['stage'] == 1)[0]] = np.nan
+    figure = plots.level_strip_figure(curve, candidate)
+    lines = {line.get_label(): line for line in figure.axes[0].lines}
+    assert lines['quality/NaN dropped'].get_marker() != lines['clipped positive outlier'].get_marker()
+    assert 'NaN flux (axis baseline)' in lines
+    assert any(line.get_label() == 'cleaned' for line in figure.axes[3].lines)
