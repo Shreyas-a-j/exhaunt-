@@ -256,7 +256,7 @@ def _optimise_local(time, y, noise, s1, s2, hypothesis, exposure_days, cache):
 
 def _refine_local(time, noise, cache, best, hypothesis, duration1, duration2,
                   exposure_days, step):
-    """Refine the best grid point with a bounded, deterministic Nelder-Mead search."""
+    """Refine the best grid point with a deterministic Nelder-Mead search."""
     try:
         from scipy.optimize import minimize
     except Exception:  # noqa: BLE001 - scipy is a project dependency, but stay alive
@@ -350,8 +350,9 @@ def fit_joint(clean, noise, s1, s2, hypothesis, exposure_days=0.0204) -> FitResu
 def profile_dP(clean, noise, s1, s2, dP_grid, exposure_days=0.0204):
     """Delta-P profile: for each dP maximise over Pm, T1, T2 (depths closed form).
 
-    Parametrisation: P1 = Pm + dP/2, P2 = Pm - dP/2. Uses a local 3x3x3 grid
-    around the input signals on a step of ``max(cadence/4, duration/10)``.
+    Parametrisation: P1 = Pm + dP/2, P2 = Pm - dP/2. A local grid covers
+    data-derived transit drift around the seeds; bounded Powell refinement
+    optimises the nuisance period and epochs at every offset, including zero.
     """
     import pandas as pd
     from scipy.optimize import minimize
