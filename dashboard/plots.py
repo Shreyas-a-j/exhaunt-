@@ -50,7 +50,7 @@ def _limits(values, margin=0.12):
 def _folded_panel(ax, time, flat, candidate):
     """Draw the binned phase-folded transit into ax."""
     period = float(candidate.get("period") or np.nan)
-    t0 = float(candidate.get("t0") or np.nan)
+    t0 = float(candidate.get("t0") if candidate.get("t0") is not None else np.nan)
     duration = float(candidate.get("duration") or np.nan)
     phase, folded = data_access.fold(time, flat, period, t0)
     if phase.size:
@@ -142,12 +142,17 @@ def level_strip_figure(curve, candidate, max_points=6000):
     used = stage == 0
     axes[0].plot(time_in[used][::stride], flux_in[used][::stride], ".", ms=1.6,
                  alpha=0.45, color=RAW, rasterized=True, label="input")
-    for code, colour, label in ((1, QUALITY, "quality/NaN dropped"),
-                                (2, OUTLIER, "clipped positive outlier")):
+    for code, colour, marker, label in ((1, QUALITY, "x", "quality/NaN dropped"),
+                                        (2, OUTLIER, "^", "clipped positive outlier")):
         marked = stage == code
         if marked.any():
-            axes[0].plot(time_in[marked], flux_in[marked], "x", ms=5.5,
+            axes[0].plot(time_in[marked], flux_in[marked], marker, ms=5.5,
                          color=colour, label=label)
+    missing_flux = (stage == 1) & np.isfinite(time_in) & ~np.isfinite(flux_in)
+    if missing_flux.any():
+        axes[0].plot(time_in[missing_flux], np.full(missing_flux.sum(), .03), "|",
+                     transform=axes[0].get_xaxis_transform(), color=QUALITY,
+                     label="NaN flux (axis baseline)")
     axes[0].set_title(
         f"Input raw\ninput {counts['n_in']} · quality −{counts['n_quality']}"
         f" · NaN −{counts['n_nan']} · clipped −{counts['n_clipped']}", fontsize=9)

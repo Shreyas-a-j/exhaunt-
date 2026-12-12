@@ -62,7 +62,7 @@ def _leaderboard_table(candidates):
             "Star": cand.get("star_id"),
             "Tier": TIER_LABEL.get(cand.get("tier"), cand.get("tier")),
             "Period (d)": _f(cand.get("period"), 5),
-            "Depth (ppm)": _f(1000.0 * float(cand.get("depth") or np.nan), 0),
+            "Depth (ppm)": _f(1.0e6 * float(cand.get("depth") or np.nan), 0),
             "Duration (h)": _f(24.0 * float(cand.get("duration") or np.nan), 2),
             "SNR": _f(cand.get("snr"), 1),
             "SDE": _f(cand.get("sde"), 1),
