@@ -77,3 +77,34 @@ objective="snr")` with 2000 periods x 7 durations on the same fixture:
 ### Retained standard BLS comparison path
 
 The BLS adapter remains available. Its grid is now resolved using the observed baseline and shortest tested duration instead of a fixed 2,000 periods. The nearest grid period's accumulated drift is bounded below half the shortest tested transit duration, checked by a regression. The Astropy standard likelihood objective is used and recorded. This avoids attributing an under-resolved baseline's period errors to BLS itself. Detector-specific nulls must be regenerated for this implementation. `python -m pytest tests/detect -o addopts='-q'` passed 19 tests in 7.93 s before the metadata-only implementation identifier addition.
+
+## BLS calibration correction (2026-12-13)
+
+A fixed-noise box-injection amplitude sweep showed the old whole-spectrum
+normalisation saturating: depths 0.001, 0.003, 0.01 gave SDE-like 23.2085,
+23.0601, 22.9111 while depth SNR increased 44.9014, 136.7081, 458.0317.
+Command: Python `_bls_pass` on `t=np.arange(0,80,.0204)`, errors 0.0002,
+`default_rng(2026)`, P=5, epoch=.73, duration=.12, range .5–20 days.
+The score's scale invariance prevents interpreting it as transit significance.
+
+BLS v2 uses Astropy `objective='snr'`, keeps the period/duration grid unchanged,
+and calibrates depth SNR (max across all extraction passes). SDE-like remains a
+separate diagnostic, calculated on the SNR spectrum. The legacy `sde_min`
+parameter is an extraction depth-SNR cut for BLS, SDE cut for TLS; empirical FAP
+is still necessary. Astropy documents depth SNR as a supported objective:
+https://docs.astropy.org/en/stable/api/astropy.timeseries.BoxLeastSquaresResults.html
+
+A must rank/calibrate using `detection_statistic`, D must record uncensored
+`statistic_top` with its name, and B must label BLS plots as depth SNR. The new
+implementation identifier deliberately rejects the former likelihood/SDE nulls.
+No new recovery or superiority claim is made before recalibration and held-out
+validation. TLS/GP fitting and pair science are unchanged.
+
+The initial unscaled-SNR development pilot was stopped and archived, not used as
+a calibration. The quoted photon errors omit residual stellar variability. BLS
+v2 therefore inflates errors by max(1, 1.4826*MAD of median-centred flattened flux
+divided by quoted error), independently in every extraction pass. This preserves
+relative weights and never shrinks photon errors. Sparse transit dips do not
+dominate a MAD estimate. The saved periodogram and Candidate.snr both use these
+scaled errors; the scale is recorded per pass. Empirical conditional nulls still
+account for correlated noise; SNR is not assigned a Gaussian false-alarm rate.

@@ -99,6 +99,43 @@ def test_sde_like_hand_calculation():
     assert _sde_like(power) == pytest.approx(want)
 
 
+def test_calibration_statistic_preserves_detector_scales():
+    from starforge.contracts import Candidate
+    from starforge.detect.search import detection_statistic, statistic_name
+    for detector, expected in [('bls', 40.), ('tls_gp', 12.), ('tls', 12.)]:
+        c = Candidate('test', detector=detector, snr=40., sde=12.)
+        assert detection_statistic(c) == expected
+        assert statistic_name(detector) == ('bls_residual_scaled_depth_snr' if detector=='bls' else 'tls_sde')
+
+
+def test_bls_stronger_transit_increases_calibrated_strength():
+    from starforge.detect.search import _bls_pass
+    t = np.arange(0, 30, .0204)
+    errors = np.full(t.size, .0002)
+    noise = np.random.default_rng(2026).normal(0, errors)
+    inside = np.abs((t-.73+2.5)%5-2.5) < .06
+    strengths = []
+    for depth in [.001, .003, .01]:
+        fields, _, power = _bls_pass(t, 1+noise-depth*inside, errors, 4.8, 5.2)
+        assert fields['period'] == pytest.approx(5., rel=.001)
+        assert fields['snr'] == pytest.approx(np.max(power))
+        strengths.append(fields['snr'])
+    assert strengths[1] > 2.5*strengths[0]
+    assert strengths[2] > 2.5*strengths[1]
+
+
+def test_bls_extraction_cut_uses_depth_snr(monkeypatch):
+    import starforge.detect.search as search
+    fields = dict(period=5., period_err=np.nan, t0=.73, duration=.12,
+                  depth=.003, snr=40., sde=2., detector='bls')
+    monkeypatch.setattr(search, '_bls_pass', lambda *a: (fields, np.array([5.]), np.array([40.])))
+    result = search_candidates(_fixture_clean(), detector='bls', n_max=1, sde_min=7.)
+    assert len(result.candidates) == 1
+    assert result.meta['passes'][0]['statistic'] == 40.
+    assert result.meta['bls']['objective'] == 'snr'
+    assert result.meta['bls']['calibration_statistic'] == 'bls_residual_scaled_depth_snr'
+
+
 def test_empty_period_range_returns_no_candidates():
     clean = _fixture_clean()
     result = search_candidates(clean, detector="bls", period_min=5.0, period_max=1.0)
@@ -157,3 +194,17 @@ def test_bls_period_grid_resolves_accumulated_transit_timing_drift():
     drift=(grid[1:]-mid)*np.ptp(time)/mid
     assert np.max(drift)<.5*np.min(_DURATIONS)
     assert grid[0]==.5 and grid[-1]==40.
+
+
+def test_bls_noise_floor_handles_underreported_errors():
+    from starforge.detect.search import _bls_pass
+    t=np.arange(0,30,.0204)
+    errors=np.full(len(t),.0002)
+    inside=np.abs((t-.73+2.5)%5-2.5)<.06
+    flux=1+np.random.default_rng(2026).normal(0,errors)-.003*inside
+    honest,_,_=_bls_pass(t,flux,errors,4.8,5.2)
+    underestimated,_,_=_bls_pass(t,flux,errors/100,4.8,5.2)
+    assert honest['snr']==pytest.approx(underestimated['snr'],rel=.05)
+    assert underestimated['noise_scale']>90
+    conservative,_,_=_bls_pass(t,flux,errors*10,4.8,5.2)
+    assert conservative['noise_scale']==1.
