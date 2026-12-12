@@ -20,7 +20,8 @@ streamlit run dashboard/app.py
 4. **Accuracy:** read `k/n` and the interval from the generated file. Name the
    planet/EB/quiet sample sizes and detector shown on screen. State the limits of
    the small sample and the fact that quiet catalogue stars may hide planets.
-5. **Paired case:** show the real profile, the exact common-period reference,
+5. **Compare detectors:** read the paired recovery counts, held-out false alarms and runtime. State the fixed injection grid and reuse of two quiet-star backgrounds. Read the measured conclusion even if BLS wins or the methods tie.
+6. **Paired case:** show the real profile, the exact common-period reference,
    calibration/test controls, timing requirement and verdict. Read the reason for
    an abstention. Do not turn a likelihood ratio or a pair of dips into a claim
    about planets, co-orbital dynamics, masses or stability.
@@ -29,11 +30,11 @@ streamlit run dashboard/app.py
 
 ```bash
 python -m starforge.validate.run_validation --offline \
-  --n-planets 5 --n-eb 2 --n-quiet 2 --n-null 9 --detector bls --seed 0 --out results
+  --n-planets 5 --n-eb 2 --n-quiet 2 --n-null 2000 --null-mode gp_parametric --max-points 5000 --detector tls_gp --seed 0 --out results
 python run_pipeline.py --stars configs/validation_smoke.txt --mission kepler \
-  --detector bls --offline --null results/null_table.parquet --out results
+  --detector tls_gp --max-points 5000 --offline --null results/null_table.parquet --out results
 python run_case_study.py --star "EPIC 212700926" --mission k2 --author EVEREST \
-  --detector bls --offline --control-stars configs/case_quiet.txt \
+  --detector tls_gp --max-points 5000 --offline --control-stars configs/case_quiet.txt \
   --n-null 200 --n-alt 100 --n-jobs 4 --resume --out results
 ```
 
@@ -45,7 +46,7 @@ checkpoint. `--controls results/pair_controls.parquet` validates saved provenanc
 
 - Cache unavailable: show clearly labelled committed display fixtures, without
   presenting their numbers as measured accuracy.
-- TLS slow/unavailable: use the explicit BLS run and its matching BLS null table.
+- TLS slow/unavailable: use the saved explicit BLS run in `results/bls/` with its matching BLS null table, or change the detector and output directory together. Never reuse GP calibration for BLS.
 - Real results partially missing: show the app's information message; do not mix
   fixture metrics with real candidates.
 - Case calibration insufficient: show the recorded abstention and its reason.

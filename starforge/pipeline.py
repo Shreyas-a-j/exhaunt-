@@ -6,6 +6,8 @@ clean -> search -> (protect and search again when the detector is not GP-based)
 from __future__ import annotations
 
 import time
+from dataclasses import replace
+import numpy as np
 
 from .contracts import Config, LightCurve, StarResult
 from .data.clean import clean_lightcurve
@@ -16,6 +18,9 @@ from .vet.flags import vet_candidate
 
 def process_star(lc: LightCurve, cfg: Config, null_sde=None) -> StarResult:
     started = time.perf_counter()
+    if cfg.min_primary_transits != 3:
+        raise ValueError("the frozen primary-list rule requires 3 observed transits")
+    lc = replace(lc, meta={**lc.meta, "protect_margin": cfg.protect_margin})
 
     clean = clean_lightcurve(lc, window_days=cfg.window_days, protect=None,
                              clip_sigma=cfg.clip_sigma)
@@ -39,8 +44,11 @@ def process_star(lc: LightCurve, cfg: Config, null_sde=None) -> StarResult:
             clean, search = clean2, search2
 
     vetted = [vet_candidate(clean, c) for c in search.candidates]
+    for candidate in vetted:
+        candidate.time_span_days = float(np.ptp(clean.time))
     ranked = score_and_rank(vetted, null_sde)
+    few = [candidate for candidate in vetted if candidate.n_transits < 3]
     return StarResult(
         star_id=lc.star_id, clean=clean, search=search, candidates=ranked,
-        runtime_s=time.perf_counter() - started,
+        runtime_s=time.perf_counter() - started, few_event_candidates=few,
     )

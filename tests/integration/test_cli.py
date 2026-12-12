@@ -15,14 +15,22 @@ def test_calibration_uses_the_detector_that_actually_ran(tmp_path, stub_loader, 
     def process(lc, cfg, null_sde=None):
         clean = CleanLC(lc.star_id, lc.time, lc.flux, lc.flux, lc.flux_err,
                         np.ones_like(lc.time))
-        cand = Candidate(lc.star_id, period=5., t0=1., duration=.1, sde=20.)
+        cand = Candidate(lc.star_id, period=5., t0=1., duration=.1, sde=20., n_transits=4)
         return SimpleNamespace(clean=clean, search=SearchResult([cand], np.array([5.]),
                                np.array([20.]), 'bls'), candidates=[cand])
 
     monkeypatch.setattr(cli, 'process_star', process)
     null = tmp_path / 'null.parquet'
-    pd.DataFrame({'sde_top': [1000., 2000., 1., 2.],
-                  'detector': ['tls', 'tls', 'bls', 'bls']}).to_parquet(null)
+    from dataclasses import asdict
+    import importlib.metadata
+    from starforge.contracts import Config
+    from starforge.detect.search import BLS_IMPLEMENTATION
+    frame = pd.DataFrame({'sde_top': [1000., 2000., 1., 2.],
+                          'detector': ['tls', 'tls', 'bls', 'bls']})
+    frame.attrs['experiment'] = dict(config=asdict(Config(detector='bls')),
+        detector_version=importlib.metadata.version('astropy'), detector_source={},
+        detector_implementation=BLS_IMPLEMENTATION, mission='kepler')
+    frame.to_parquet(null)
     result = run(['A'], out=tmp_path / 'out', detector='auto', offline=True,
                  null_path=null, verbose=False)
     assert result['candidates'][0].confidence == pytest.approx(2/3)

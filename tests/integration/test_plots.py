@@ -6,6 +6,11 @@ from dashboard import data_access as da  # noqa: E402
 from dashboard import plots  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def committed_display_fixture(monkeypatch, tmp_path):
+    monkeypatch.setattr(da, "RESULTS_DIR", tmp_path / "absent")
+
+
 def test_three_panel_figure_has_the_quick_check_panels():
     candidate = da.load_candidates()[0]
     curve = da.load_star_curve(candidate)

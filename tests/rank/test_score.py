@@ -88,3 +88,13 @@ def test_recalibration_removes_the_uncalibrated_note():
     assert 'no null sample' in candidate.notes
     score_and_rank([candidate], [1., 2.])
     assert 'no null sample' not in candidate.notes
+
+
+def test_fewer_than_three_events_cannot_enter_primary_ranking():
+    few=make(period=15.,sde=100.)
+    few.n_transits=2
+    primary=make(period=5.,sde=20.)
+    ranked=score_and_rank([few,primary],np.zeros(1000))
+    assert ranked==[primary] and primary.rank==1
+    assert few.rank==0 and 'outside primary ranking' in few.notes
+    assert np.isfinite(few.fap)

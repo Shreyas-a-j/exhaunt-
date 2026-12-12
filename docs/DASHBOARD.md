@@ -46,6 +46,7 @@ reads only `results/`, falling back to `fixtures/stub_results/` when `results/` 
 | **Leaderboard** | Rank, star, tier badge, period, depth (ppm), duration (h), SNR, SDE, confidence + interval, transits, detector, flag chips; tier filter. Caption defining confidence. |
 | **Candidate quick check** | The level strip (priority 1), plus flags, periodogram and confidence. |
 | **Accuracy** | Every metric with `k/n`, value and 95% interval; counts; FAR; threshold; detector; date; optional injection-recovery map. |
+| **Compare detectors** | Saved paired injection outcomes, exact/harmonic recovery, binary rejection, quiet-star and held-out noise alarms, warm runtime, intervals and conditional-sample limits. |
 | **Case study** | Verdict box including `abstain`; ΔP profile with ΔP=0; null vs alternative Λ histograms with the observed value; fixed “What photometry cannot tell you” panel. |
 
 ## Data contract (written by A)
@@ -110,3 +111,9 @@ NaN is stored as JSON `null`. The dashboard must treat missing keys as unknown, 
 
 `tests/integration/test_dashboard_contract.py` protects the pure data helpers; a
 Streamlit smoke test is optional (B may add one).
+
+## Reading the finished workspace
+
+The leaderboard starts with a short six-column table. Select a row and use **Inspect selected candidate** to open its evidence. The quick check groups the four levels in a 2×2 grid; detailed flags and the periodogram sit in expanders. A glossary defines unfamiliar terms in the sidebar. Depths use ppm (fraction × 1,000,000). Fewer-than-three-event signals appear below the primary list in their own section.
+
+For TLS + GP, the page explicitly states that the detector searched screened raw flux; the Wotan flattened curve is a separate display/vetting product. Recorded source time coordinates and detector version are available in Search diagnostics. The comparison page reads `detector_comparison.json` only; missing results produce an information message, and a partial real directory cannot borrow fixture values.
