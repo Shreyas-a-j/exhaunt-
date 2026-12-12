@@ -70,3 +70,22 @@ def test_index_rejects_escaped_paths_and_selects_only_complete_runs(tmp_path,mon
     da.select_run('runs/complete')
     assert da.results_dir()==complete
     da.select_run('')
+
+
+def test_pair_audit_remains_shared_after_publishing_a_detector_run(tmp_path,monkeypatch):
+    from dashboard import data_access as da
+    monkeypatch.setattr(da,'RESULTS_DIR',tmp_path)
+    run=tmp_path/'runs/published';run.mkdir(parents=True)
+    (run/'run_manifest.json').write_text('{}')
+    (tmp_path/'run_index.json').write_text('{"tls_gp":"runs/published"}')
+    (tmp_path/'pair_summary.json').write_text('{"star_id":"EPIC shared"}')
+    pd.DataFrame({'dP':[0.],'loglike':[1.]}).to_parquet(tmp_path/'pair_profile.parquet')
+    da.select_run('runs/published')
+    try:
+        assert da.load_pair_summary()['star_id']=='EPIC shared'
+        assert len(da.load_table('pair_profile.parquet'))==1
+        assert da.load_table('pair_controls.parquet') is None
+        (tmp_path/'pair_summary.json').unlink()
+        assert da.load_pair_summary() is None
+    finally:
+        da.select_run('')

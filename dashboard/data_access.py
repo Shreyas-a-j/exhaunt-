@@ -104,12 +104,17 @@ def load_detector_comparison() -> dict | None:
 
 
 def load_pair_summary() -> dict | None:
-    return load_json("pair_summary.json")
+    path = (STUB_DIR if is_stub() else RESULTS_DIR) / 'pair_summary.json'
+    try:
+        return json.loads(path.read_text())
+    except (OSError,ValueError):
+        return None
 
 
 def load_table(name):
     """Optional parquet table; None when absent or pandas/pyarrow is unavailable."""
-    path = results_dir() / name
+    folder = (STUB_DIR if is_stub() else RESULTS_DIR) if name in ('pair_profile.parquet','pair_controls.parquet') else results_dir()
+    path = folder / name
     if not path.exists():
         return None
     try:
