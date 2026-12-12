@@ -53,3 +53,13 @@ def test_installed_gp_recovers_the_committed_fixture():
     assert result.candidates[0].period==pytest.approx(5.,rel=.01)
     assert result.meta['gp']['hyperparameters_fit_once'] is True
     assert result.meta['detector_version'].startswith('2.')
+
+
+def test_gp_depth_is_a_fraction_even_for_a_deep_eclipse(monkeypatch):
+    baseline=SimpleNamespace(as_dict=lambda:{})
+    def gp(*args,**kwargs):
+        return SimpleNamespace(period=5.,T0=1.,duration=.2,depth=.8,snr=20.,SDE=10.,
+            periods=np.array([5.]),power=np.array([10.]),baseline=baseline)
+    monkeypatch.setattr(search,'_tls_imports',lambda:(None,None,SimpleNamespace(search=gp)))
+    fields,*_=search._gp_pass(np.arange(20.),np.ones(20),np.ones(20)*.01,.5,6.,1)
+    assert fields['depth']==.8

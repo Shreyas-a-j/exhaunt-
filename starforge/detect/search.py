@@ -184,7 +184,7 @@ def _gp_pass(time, flux, flux_err, period_min, period_max, n_jobs, baseline=None
     fields = dict(period=_finite_or_nan(result.period),
                   period_err=_finite_or_nan(getattr(result, "period_uncertainty", np.nan)),
                   t0=_finite_or_nan(result.T0), duration=_finite_or_nan(result.duration),
-                  depth=_fractional_depth(result.depth), snr=_finite_or_nan(result.snr),
+                  depth=abs(_finite_or_nan(result.depth)), snr=_finite_or_nan(result.snr),
                   sde=_finite_or_nan(result.SDE), detector="tls_gp")
     return (fields, np.asarray(result.periods, float), np.asarray(result.power, float),
             result.baseline, timings)
