@@ -63,3 +63,40 @@ def test_empty_inputs_return_the_schema():
     table = run_pair_controls([], "kepler", [], _pair_fn)
     assert table.empty
     assert list(table.columns) == CONTROL_COLUMNS
+
+
+def test_control_epochs_are_anchored_to_observed_time(fixture_loader, monkeypatch):
+    from starforge.data import loader
+
+    def shifted(*args, **kwargs):
+        lc = fixture_loader(*args, **kwargs)
+        lc.time = lc.time + 3300.
+        return lc
+
+    monkeypatch.setattr(loader, 'load_star', shifted)
+    seen = []
+
+    def pair_fn(lc, s1, s2, cfg):
+        assert lc.time.min() <= s1.t0 < lc.time.min() + s1.period
+        assert (s2.t0 - s1.t0) / s2.period == pytest.approx(175 / 360)
+        seen.append(s1.t0)
+        return PairResult(0., 0., False)
+
+    specs = make_pair_specs(1, 1, .0048, 9.4883, .15, .14, .002, .0015, seed=3)
+    table = run_pair_controls(['A'], 'k2', specs, pair_fn)
+    assert len(table) == len(seen) == 2
+
+
+def test_worker_task_carries_offline_and_author_policy(fixture_loader, monkeypatch):
+    from starforge.data import loader
+    seen = []
+
+    def load(*args, **kwargs):
+        seen.append(kwargs)
+        return fixture_loader(*args, **kwargs)
+
+    monkeypatch.setattr(loader, 'load_star', load)
+    specs = make_pair_specs(1, 0, .0048, 9.48, .15, .14, .002, .0015, seed=0)
+    specs[0].update(offline=True, author='EVEREST')
+    assert len(run_pair_controls(['A'], 'k2', specs, _pair_fn)) == 1
+    assert seen[0]['offline'] is True and seen[0]['author'] == 'EVEREST'
