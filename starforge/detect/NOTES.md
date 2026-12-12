@@ -3,7 +3,16 @@
 Write here when you are blocked on another owner's file or on a contract question.
 Do not edit the other owner's file.
 
-## Entries
+## Current handbook correction
+
+- The upstream TLS commit `c064cfbfa72aba070276942394155687e5546188` reports 2.3.0 and supplies the real experimental GP module. A pins that revision. The GP branch now calls `gp.search` on retained raw flux, fits the rotation baseline once per star and reuses it across extraction passes. Explicit GP failures raise; auto fallback restarts the search without mixing scales.
+- Search metadata records the installed version/source, raw versus flattened input, effective period range, masks, settings, GP parameters and every uncensored per-pass SDE. Null calibration can therefore retain weak peaks below the candidate cutoff.
+- `/tmp/starforge-tls2-venv/bin/python -m pytest tests/detect tests/integration/test_signatures.py -o addopts='-q'`: 45 passed in 2.52 s.
+- Direct `gp.search` on the committed fixture: first call 37.3697 s, warm call 0.6522 s; period 4.998853563137634 d, depth 0.0032492863336225633, SDE 46.59570790627177.
+- The real pilot with `load_star(..., max_points=5000)` and `search_candidates(..., detector="tls_gp", n_max=3, n_jobs=1)` measured 6.0479 s (KIC 8191672), 1.7286 s (KIC 10002456) and 3.4945 s (KIC 10002462). The known planet had period 3.54854518902809 d. A full-baseline pilot measured 127.96 s and 128.87 s for its first two search passes and was stopped before completing all three stars; it is not a completed validation run.
+- These are runtime/recovery pilots, not calibration or accuracy claims. Final nulls must use the same point limit and settings as the reported targets.
+
+## Historical entries (TLS 1.32 gate, superseded by the correction above)
 
 | Hour | Need | Owner asked | Status |
 |---|---|---|---|
