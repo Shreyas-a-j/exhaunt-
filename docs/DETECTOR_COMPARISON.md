@@ -15,7 +15,7 @@ request raises on failure; it cannot silently run plain TLS or BLS.
 
 The transit-shaped template has prior injection-recovery support in [Hippke & Heller’s TLS paper](https://arxiv.org/abs/1901.02015). That study concerns its own classic-TLS experiment, so it is background evidence rather than proof about this GP pipeline.
 
-Standard BLS uses Astropy's BoxLeastSquares with `objective="likelihood"` and
+Standard BLS uses Astropy's BoxLeastSquares with `objective="snr"` and
 seven durations from 0.04 to 0.4 days. Its geometric period spacing is chosen so
 the nearest trial's accumulated timing drift is bounded by one quarter of the
 shortest searched duration. This resolves short events over the actual data
@@ -119,9 +119,13 @@ kept separately in `docs/ARCHIVE_H12.md` and must not be compared as if the inpu
 and search grids were the same.
 
 
-## Measured result
+## Historical measured result (BLS v1)
 
-The completed comparison is in `results/detector_comparison.md` and
+The following numbers used the superseded whole-spectrum SDE-like BLS score.
+They describe acceptance at the calibrated threshold; BLS found all five known
+planet periods before that gate. They are not measurements of BLS v2.
+
+The historical comparison is in `results/detector_comparison.md` and
 `results/detector_comparison.json`. On the recorded grid:
 
 - TLS + GP recovered 64/72 phase-aligned injected signals at 1% empirical FAP;

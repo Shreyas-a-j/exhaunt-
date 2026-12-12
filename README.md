@@ -68,9 +68,12 @@ and transit-shaped templates. The exact upstream revision is
 **2.3.0**. “TLS 2.0” refers to the upstream 2.x method family. Its GP API is
 experimental and an explicit GP request never silently substitutes BLS.
 
-**Standard BLS** searches flattened flux with Astropy BoxLeastSquares, likelihood
+**Standard BLS** searches flattened flux with Astropy BoxLeastSquares, transit-depth SNR
 power and a period grid that resolves short transits over the recorded span.
-It repeats cleaning/search after protecting detected transit windows.
+It repeats cleaning/search after protecting detected transit windows. Errors are
+inflated by a robust residual-noise floor, preserving relative measurement
+weights. Acceptance calibrates this depth SNR; SDE-like remains a diagnostic.
+The legacy `--sde-min` option sets the BLS SNR extraction cut (TLS uses SDE).
 
 The orange trend and flattened curve in the GP view are **Wotan display/vetting
 products**, not a saved GP prediction. Plots read saved measurements; folding,
@@ -78,7 +81,7 @@ binning and chart interaction do not rerun detection or change the ranking.
 Dropped quality/invalid samples and clipped bright outliers use distinct markers.
 Signals with fewer than three observed events stay outside the primary ranking.
 
-## Recorded detector comparison
+## Historical BLS v1 comparison
 
 | Measure | TLS + GP | Standard BLS |
 |---|---:|---:|
@@ -86,6 +89,11 @@ Signals with fewer than three observed events stay outside the primary ranking.
 | Known planets recovered in the paired benchmark | 5/5 | 0/5 |
 | Held-out simulated noise alarms | 7/1,000 | 18/1,000 |
 | Median warm end-to-end runtime per star | 4.312 s | 7.732 s |
+
+These are historical results from the superseded likelihood/SDE BLS score, not
+measurements of the current residual-scaled SNR branch. BLS found matching
+periods for all five planets before that old false-alarm gate rejected them.
+Recalibration is required before reporting current BLS acceptance or comparing it.
 
 Each detector used **1,000 calibration and 1,000 disjoint held-out streams**.
 These measurements concern a fixed injection grid, two quiet-star backgrounds,

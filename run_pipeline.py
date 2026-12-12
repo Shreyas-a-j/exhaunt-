@@ -273,7 +273,8 @@ def parse_args(argv=None):
     parser.add_argument("--protect-margin", type=float, default=.25)
     parser.add_argument("--period-min", type=float, default=.5)
     parser.add_argument("--period-max", type=float, default=None)
-    parser.add_argument("--sde-min", type=float, default=7.)
+    parser.add_argument("--sde-min", type=float, default=7.,
+                        help="extraction cut: residual-scaled depth SNR for BLS, SDE for TLS; empirical FAP remains separate")
     parser.add_argument("--far", type=float, default=.01)
     parser.add_argument("--author", default=None, help="K2 author, e.g. EVEREST")
     parser.add_argument("--null", default=None,
