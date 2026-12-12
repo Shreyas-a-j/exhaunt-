@@ -1,7 +1,7 @@
 """Empirical false-alarm calibration and candidate ranking. OWNER: A.
 
 The confidence shown anywhere in StarForge is 1 - empirical FAP: the fraction of a
-planet-free null search that reached the same SDE. It is NOT the probability that a
+planet-free null search that reached the same detector statistic (BLS depth SNR, TLS SDE). It is NOT the probability that a
 planet exists. If no null run is supplied, FAP fields stay NaN and the notes say so.
 """
 from __future__ import annotations
@@ -11,6 +11,7 @@ from statistics import NormalDist
 import numpy as np
 
 from ..contracts import Candidate
+from ..detect.search import detection_statistic
 
 TIER_ORDER = {"candidate": 0, "warning": 1, "likely_fp": 2}
 
@@ -106,9 +107,10 @@ def score_and_rank(cands, null_sde) -> list[Candidate]:
     for c in cands:
         if has_null:
             c.notes = (c.notes or "").replace("no null sample: FAP not calibrated", "").strip()
-        c.fap = empirical_fap(c.sde, null_sde)
+        statistic = detection_statistic(c)
+        c.fap = empirical_fap(statistic, null_sde)
         c.confidence = 1.0 - c.fap if np.isfinite(c.fap) else float("nan")
-        c.fap_lo, c.fap_hi = fap_interval(c.sde, null_sde)
+        c.fap_lo, c.fap_hi = fap_interval(statistic, null_sde)
         c.flags["harmonic"] = _harmonic_flag(c, cands)
         c.tier = _tier(c)
         if not has_null and "no null sample" not in (c.notes or ""):

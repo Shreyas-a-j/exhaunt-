@@ -76,9 +76,11 @@ def load_null_sde(path, detector=None, config=None, mission=None):
                 return []
             version = importlib.metadata.version(package)
             if detector == "bls":
-                from starforge.detect.search import BLS_IMPLEMENTATION
-                if experiment.get("detector_implementation") != BLS_IMPLEMENTATION:
-                    print("[warn] BLS null grid/objective differs; FAP remains uncalibrated")
+                from starforge.detect.search import BLS_IMPLEMENTATION, statistic_name
+                if (experiment.get("detector_implementation") != BLS_IMPLEMENTATION
+                        or experiment.get("calibration_statistic") != statistic_name(detector)
+                        or "statistic_top" not in frame):
+                    print("[warn] BLS null grid/objective/statistic differs; FAP remains uncalibrated")
                     return []
             if experiment.get("detector_version") != version:
                 print("[warn] null version differs from the installed detector; FAP remains uncalibrated")
@@ -88,7 +90,7 @@ def load_null_sde(path, detector=None, config=None, mission=None):
                 print("[warn] null table has no detector provenance; FAP remains uncalibrated")
                 return []
             frame = frame[frame["detector"] == detector]
-        column = "sde_top" if "sde_top" in frame else frame.columns[0]
+        column = "statistic_top" if "statistic_top" in frame else "sde_top"
         return [float(x) for x in frame[column].dropna().tolist() if np.isfinite(float(x))]
     except Exception as exc:  # noqa: BLE001 - a bad null table must not kill the run
         print(f"[warn] could not read null table {path}: {exc}")

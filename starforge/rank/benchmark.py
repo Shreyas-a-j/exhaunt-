@@ -20,6 +20,7 @@ from scipy.stats import binomtest
 
 from ..contracts import Candidate, Config, to_jsonable
 from ..data.loader import load_star
+from ..detect.search import detection_statistic
 from ..pipeline import process_star
 from ..validate.metrics import (_injection_outcomes, _metric, evaluate_accuracy,
                                 injection_recovery)
@@ -59,7 +60,7 @@ def decode_candidates(value, span, nulls=None):
         candidate = Candidate(**{k: v for k, v in row.items() if k in allowed})
         candidate.time_span_days = span
         if nulls is not None:
-            candidate.fap = empirical_fap(candidate.sde, nulls)
+            candidate.fap = empirical_fap(detection_statistic(candidate), nulls)
             candidate.confidence = 1 - candidate.fap
         candidates.append(candidate)
     return candidates
@@ -196,7 +197,8 @@ def report(protocol, out, measure_timing=True):
             by_star[c.star_id].append(c)
         accuracy = evaluate_accuracy(truth, by_star, nulls[method], protocol["far"])
         held = null_tables[method].query("split == 'test'")
-        accuracy["held_out_false_alarm"] = _metric(int((held.sde_top > accuracy["sde_threshold"]).sum()), len(held))
+        column = "statistic_top" if "statistic_top" in held else "sde_top"
+        accuracy["held_out_false_alarm"] = _metric(int((held[column] > accuracy["sde_threshold"]).sum()), len(held))
         table = calibrated[method]
         for name in ("recovered_at_1pct_fap", "exact_recovered_at_1pct_fap", "aligned_recovered_at_1pct_fap"):
             accuracy[name] = _metric(int(table[name].sum()), len(table))
