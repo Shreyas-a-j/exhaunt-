@@ -19,9 +19,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Test ownership rules
+        run: python3 -m unittest discover -s .github/tests -p 'test_*.py'
       - name: Fail if the PR touches files outside the author's paths
         env:
           AUTHOR: ${{ github.event.pull_request.user.login }}
+          HEAD_REF: ${{ github.head_ref }}
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           python3 - <<'PY'
@@ -31,6 +34,9 @@ jobs:
               ["git", "show", os.environ["BASE"] + ":.github/owners.json"], text=True))
           author = os.environ["AUTHOR"]
           mine = next((v["paths"] for v in owners.values() if v["github"] == author), None)
+          # The integrator can submit a D branch, with only D paths allowed.
+          if author == owners["A"]["github"] and os.environ["HEAD_REF"].startswith("d/"):
+              mine = owners["D"]["paths"]
           if mine is None:
               sys.exit(f"{author} is not listed in .github/owners.json")
           files = subprocess.check_output(
