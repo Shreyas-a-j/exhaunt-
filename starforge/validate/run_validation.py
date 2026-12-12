@@ -14,11 +14,38 @@ import argparse
 import json
 import logging
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from ..contracts import Config, to_jsonable
 
 LOG = logging.getLogger(__name__)
+
+
+@contextmanager
+def force_offline(enabled):
+    """Make every loader call in the block pass ``offline=True``.
+
+    ``injection_recovery`` owns its own loader call and its frozen signature has no
+    ``offline`` argument, so ``--offline`` would otherwise allow a download on a
+    cache miss. The patch is restored when the block exits.
+    """
+    if not enabled:
+        yield
+        return
+    from ..data import loader
+
+    original = loader.load_star
+
+    def offline_load_star(*args, **kwargs):
+        kwargs["offline"] = True
+        return original(*args, **kwargs)
+
+    loader.load_star = offline_load_star
+    try:
+        yield
+    finally:
+        loader.load_star = original
 
 INJECTION_GRID = {
     "period": [1.0, 5.0, 10.0],
@@ -97,27 +124,29 @@ def main(argv=None) -> int:
     null_groups: dict[str, list[str]] = {}
     for row in _null_order(truth_rows)[:max(0, args.n_null)]:
         null_groups.setdefault(str(row["mission"]), []).append(str(row["star_id"]))
-    if null_groups:
-        import pandas as pd
+    with force_offline(bool(args.offline)):
+        if null_groups:
+            import pandas as pd
 
-        null_table = pd.concat(
-            [build_null_table(ids, null_mission, pipeline_fn, mode="inverted",
-                              cache_dir=cache_dir, n_jobs=args.n_jobs)
-             for null_mission, ids in null_groups.items()],
-            ignore_index=True)
-    else:
-        null_table = build_null_table([], mission, pipeline_fn, mode="inverted",
-                                      cache_dir=cache_dir, n_jobs=args.n_jobs)
+            null_table = pd.concat(
+                [build_null_table(ids, null_mission, pipeline_fn, mode="inverted",
+                                  cache_dir=cache_dir, n_jobs=args.n_jobs)
+                 for null_mission, ids in null_groups.items()],
+                ignore_index=True)
+        else:
+            null_table = build_null_table([], mission, pipeline_fn, mode="inverted",
+                                          cache_dir=cache_dir, n_jobs=args.n_jobs)
     null_sde = (null_table["sde_top"].to_numpy()
                 if len(null_table) and "sde_top" in null_table else [])
     accuracy = evaluate_accuracy(truth, results_by_star, null_sde, far=cfg.far)
 
     quiet_ids = [str(row["star_id"]) for row in truth_rows
                  if row.get("label") == "quiet"] or [str(row["star_id"]) for row in truth_rows]
-    recovery = injection_recovery(
-        quiet_ids, mission, INJECTION_GRID, pipeline_fn,
-        n_per_cell=int(args.n_injection_per_cell), seed=int(args.seed),
-        n_jobs=int(args.n_jobs), cache_dir=cache_dir)
+    with force_offline(bool(args.offline)):
+        recovery = injection_recovery(
+            quiet_ids, mission, INJECTION_GRID, pipeline_fn,
+            n_per_cell=int(args.n_injection_per_cell), seed=int(args.seed),
+            n_jobs=int(args.n_jobs), cache_dir=cache_dir)
 
     null_table.to_parquet(out / "null_table.parquet", index=False)
     (out / "accuracy.json").write_text(
