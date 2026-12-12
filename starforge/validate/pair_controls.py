@@ -68,8 +68,11 @@ def _control_row(task: dict) -> dict | None:
         from ..data.loader import load_star
         from .inject import inject_pair
 
-        spec = task["spec"]
+        spec = dict(task["spec"])
         lc = load_star(task["star_id"], task["mission"], cache_dir=task["cache_dir"])
+        anchor = float(np.min(lc.time))
+        spec["t01"] += anchor
+        spec["t02"] += anchor
         injected = inject_pair(
             lc, spec["period1"], spec["t01"], spec["depth1"], spec["duration1"],
             spec["period2"], spec["t02"], spec["depth2"], spec["duration2"],
