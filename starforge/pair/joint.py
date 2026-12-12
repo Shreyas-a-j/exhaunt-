@@ -133,14 +133,14 @@ def _precompute(y, noise):
     }
 
 
-def _solve_depths(cache, noise, t1, t2):
+def _solve_depths(cache, noise, t1, t2, u1=None, u2=None):
     """Solve the non-negative GLS for fixed templates; return the best solution."""
     ones = np.ones(cache["n"], dtype=float)
     y = cache["y"]
     n = cache["n"]
     cy, c1 = cache["cy"], cache["c1"]
-    u1 = noise.solve(t1)
-    u2 = noise.solve(t2)
+    u1 = noise.solve(t1) if u1 is None else u1
+    u2 = noise.solve(t2) if u2 is None else u2
 
     # Columns are [1, -s1, -s2].
     A = np.empty((3, 3), dtype=float)
@@ -354,6 +354,7 @@ def profile_dP(clean, noise, s1, s2, dP_grid, exposure_days=0.0204):
     around the input signals on a step of ``max(cadence/4, duration/10)``.
     """
     import pandas as pd
+    from scipy.optimize import minimize
 
     time = np.asarray(clean.time, dtype=float)
     y = np.asarray(clean.flux_raw, dtype=float) - 1.0
@@ -372,21 +373,60 @@ def profile_dP(clean, noise, s1, s2, dP_grid, exposure_days=0.0204):
     rows = []
     for dP in np.asarray(dP_grid, dtype=float):
         best = None
-        for period_m in (period0 - period_step, period0, period0 + period_step):
+        # A coarse detector seed can miss a transit by a duration across the span.
+        # Permit that data-derived drift in the common nuisance period as well.
+        radius = max(2 * max(duration1, duration2) * min(period1, period2) / span,
+                     period_step)
+        period_bounds = (min(period1, period2) - radius,
+                         max(period1, period2) + radius)
+        for period_m in np.unique(np.r_[np.linspace(*period_bounds, 5), period0]):
             p_a, p_b = period_m + 0.5 * dP, period_m - 0.5 * dP
             if min(p_a, p_b) <= 0:
                 continue
-            for t1 in (t01 - step, t01, t01 + step):
-                for t2 in (t02 - step, t02, t02 + step):
-                    templ1 = make_template(time, p_a, t1, duration1, exposure_days)
-                    templ2 = make_template(time, p_b, t2, duration2, exposure_days)
-                    result = _solve_depths(cache, noise, templ1, templ2)
+            templates = []
+            for period, epoch, duration in ((p_a, t01, duration1), (p_b, t02, duration2)):
+                group = []
+                for offset in (-step, 0., step):
+                    template = make_template(time, period, epoch + offset, duration, exposure_days)
+                    group.append((epoch + offset, template, noise.solve(template)))
+                templates.append(group)
+            for t1, templ1, u1 in templates[0]:
+                for t2, templ2, u2 in templates[1]:
+                    result = _solve_depths(cache, noise, templ1, templ2, u1, u2)
                     if result is not None and (best is None or result["loglike"] > best[0]["loglike"]):
                         best = (result, p_a, p_b, t1, t2)
         if best is None:
             rows.append({"dP": float(dP), "loglike": float("-inf"),
                          "signal_lost": True, "params_json": "{}"})
             continue
+        # Refine nuisance parameters for every fixed offset, including the null.
+        # Optimising only the alternatives would inflate the likelihood ratio.
+        origin = np.array([.5 * (best[1] + best[2]), best[3], best[4]])
+        scale = np.array([period_step, step, step])
+        bounds = [(period_bounds[0], period_bounds[1]),
+                  (t01 - duration1, t01 + duration1),
+                  (t02 - duration2, t02 + duration2)]
+        scaled_bounds = [((lo - x) / z, (hi - x) / z)
+                         for (lo, hi), x, z in zip(bounds, origin, scale)]
+
+        def evaluate(offsets):
+            pm, epoch1, epoch2 = origin + np.asarray(offsets) * scale
+            a, b = pm + .5 * dP, pm - .5 * dP
+            if min(a, b) <= 0:
+                return None, a, b, epoch1, epoch2
+            one = make_template(time, a, epoch1, duration1, exposure_days)
+            two = make_template(time, b, epoch2, duration2, exposure_days)
+            return _solve_depths(cache, noise, one, two), a, b, epoch1, epoch2
+
+        def objective(offsets):
+            fitted = evaluate(offsets)[0]
+            return -fitted['loglike'] if fitted is not None else np.inf
+
+        refined = minimize(objective, np.zeros(3), method='Powell', bounds=scaled_bounds,
+                           options={'maxiter': 12, 'maxfev': 100, 'xtol': 1e-3})
+        candidate = evaluate(refined.x)
+        if candidate[0] is not None and candidate[0]['loglike'] > best[0]['loglike']:
+            best = candidate
         result, p_a, p_b, t1, t2 = best
         rows.append({
             "dP": float(dP),
@@ -409,12 +449,13 @@ def pair_lambda(lc, s1, s2, cfg) -> PairResult:
         from .noise import fit_noise
 
         protect = _protect_signals(s1, s2)
-        clean = clean_lightcurve(lc, protect=protect)
+        clean = clean_lightcurve(lc, protect=protect,
+                                 window_days=getattr(cfg, 'window_days', 1.0))
         noise = fit_noise(clean, protect, getattr(cfg, "kernel", "matern32"))
         halfwidth = float(getattr(cfg, "dP_grid_halfwidth", 0.02))
         n_grid = int(getattr(cfg, "dP_grid_n", 41))
         exposure = float(getattr(cfg, "exposure_days", 0.0204))
-        grid = np.linspace(-halfwidth, halfwidth, max(n_grid, 3))
+        grid = np.unique(np.r_[np.linspace(-halfwidth, halfwidth, max(n_grid, 3)), 0.])
         profile = profile_dP(clean, noise, s1, s2, grid, exposure)
         loglikes = np.asarray(profile["loglike"], dtype=float)
         if not np.any(np.isfinite(loglikes)):

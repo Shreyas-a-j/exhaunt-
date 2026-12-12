@@ -231,6 +231,18 @@ def test_shared_period_lambda_is_smaller_than_offset_lambda():
     assert shared < 1.0
 
 
+def test_common_profile_refines_a_coarse_detector_period_seed():
+    clean, noise, s1, s2 = _pair_data(9.4883, 9.4883)
+    truth = fit_joint(clean, noise,
+                      make_template(clean.time, s1.period, s1.t0, s1.duration),
+                      make_template(clean.time, s2.period, s2.t0, s2.duration), 'common')
+    s1.period -= .006
+    s2.period -= .006
+    profile = profile_dP(clean, noise, s1, s2, [0.])
+    print('common profile improvement:', profile.iloc[0].loglike, 'true-template:', truth.loglike)
+    assert profile.iloc[0].loglike >= truth.loglike - 1.
+
+
 # --------------------------------------------------------------------- entry point
 def test_pair_lambda_returns_a_result_and_never_raises():
     data = np.load(FIXTURE)
@@ -253,3 +265,29 @@ def test_pair_lambda_never_raises_on_bad_input():
                          PairConfig())
     assert result.lam == 0.0
     assert result.signal_lost is True
+
+
+def test_pair_lambda_includes_null_on_even_grid_and_forwards_cleaning_window(monkeypatch):
+    import pandas as pd
+    from starforge.data import clean as cleaning
+    from starforge.pair import joint, noise
+    data = np.load(FIXTURE)
+    lc = LightCurve('fixture', 'kepler', data['time'], data['flux'], data['flux_err'])
+    seen = []
+    original = cleaning.clean_lightcurve
+
+    def cleaner(*args, **kwargs):
+        seen.append(kwargs['window_days'])
+        return original(*args, **kwargs)
+
+    def profile(clean, noise, one, two, grid, exposure):
+        assert np.count_nonzero(grid == 0.) == 1
+        return pd.DataFrame({'dP': grid, 'loglike': np.zeros(len(grid)),
+                             'signal_lost': np.zeros(len(grid), bool)})
+
+    monkeypatch.setattr(cleaning, 'clean_lightcurve', cleaner)
+    monkeypatch.setattr(noise, 'fit_noise', lambda *a: None)
+    monkeypatch.setattr(joint, 'profile_dP', profile)
+    cfg = SimpleNamespace(dP_grid_n=4, window_days=.7)
+    result = pair_lambda(lc, _signal(5., 1., .12), _signal(5., 3.5, .12), cfg)
+    assert result.signal_lost is False and seen == [.7]
