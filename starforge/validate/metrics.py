@@ -7,13 +7,15 @@ measured. No number here is estimated from a model or hard-coded.
 from __future__ import annotations
 
 import logging
+import hashlib
+import json
 import math
 from datetime import date
 from statistics import NormalDist
 
 import numpy as np
 
-from ..contracts import Candidate
+from ..contracts import Candidate, to_jsonable
 from .inject import inject_transit
 
 LOG = logging.getLogger(__name__)
@@ -82,7 +84,12 @@ def _null_threshold(null_sde, far: float) -> tuple[np.ndarray, float]:
     values = values[np.isfinite(values)]
     if values.size == 0:
         return values, float("nan")
-    return values, float(np.quantile(values, 1.0 - float(far)))
+    # Threshold is an observed order statistic, with strict exceedance for ties.
+    # The +1-smoothed empirical FAP cannot resolve FAR below 1/(N+1).
+    allowed = int(np.floor(float(far) * (values.size + 1))) - 1
+    if allowed < 0:
+        return values, float("nan")
+    return values, float(np.sort(values)[::-1][min(allowed, values.size - 1)])
 
 
 def _candidates(results_by_star, star_id) -> list:
@@ -91,7 +98,7 @@ def _candidates(results_by_star, star_id) -> list:
 
 def _above(candidate, threshold: float) -> bool:
     return np.isfinite(threshold) and np.isfinite(candidate.sde) \
-        and float(candidate.sde) >= float(threshold)
+        and float(candidate.sde) > float(threshold)
 
 
 def _confidence(candidate) -> float:
@@ -109,6 +116,9 @@ def _rank(candidate) -> tuple:
 
 
 def _span(candidate) -> float:
+    actual = float(getattr(candidate, "time_span_days", float("nan")))
+    if np.isfinite(actual) and actual > 0:
+        return actual
     period = float(candidate.period)
     n_transits = int(candidate.n_transits)
     if np.isfinite(period) and period > 0.0 and n_transits > 0:
@@ -148,6 +158,7 @@ def evaluate_accuracy(truth, results_by_star, null_sde, far=0.01) -> dict:
     row_by_star = {row.get("star_id"): row for row in rows}
 
     recovered_best = []
+    exact_recovered = harmonic_only = 0
     for row in rows:
         if row.get("label") != "planet":
             continue
@@ -156,6 +167,11 @@ def evaluate_accuracy(truth, results_by_star, null_sde, far=0.01) -> dict:
                      if _above(candidate, threshold) and _matches_planet(row, candidate)]
         if recovered:
             recovered_best.append(max(recovered, key=_rank))
+            exact = any(abs(float(c.period) - float(row["period"]))
+                        * max(_span(c) / float(row["period"]), 1.) <= .5 * float(row["duration"])
+                        for c in recovered)
+            exact_recovered += int(exact)
+            harmonic_only += int(not exact)
 
     n_planets = labels.count("planet")
     recall = _metric(len(recovered_best), n_planets)
@@ -202,6 +218,8 @@ def evaluate_accuracy(truth, results_by_star, null_sde, far=0.01) -> dict:
         if any(_above(candidate, threshold) for candidate in candidates):
             quiet_false_alarm += 1
 
+    if not np.isfinite(threshold):
+        recall = period_accuracy = _metric(0, 0)
     return {
         "n_planets": n_planets,
         "n_eb": labels.count("eclipsing_binary_fp"),
@@ -214,14 +232,51 @@ def evaluate_accuracy(truth, results_by_star, null_sde, far=0.01) -> dict:
         "recall": recall,
         "precision_at": precision_at,
         "period_accuracy": period_accuracy,
-        "eb_rejected": _metric(eb_rejected, labels.count("eclipsing_binary_fp")),
-        "quiet_false_alarm": _metric(quiet_false_alarm, labels.count("quiet")),
+        "exact_recovery": _metric(exact_recovered, n_planets) if np.isfinite(threshold) else _metric(0,0),
+        "harmonic_recovery": _metric(harmonic_only, n_planets) if np.isfinite(threshold) else _metric(0,0),
+        "recovery_categories": "Exact-period recovery and harmonic-only recovery are disjoint; harmonic-only means no exact-period recovery passed the accumulated-drift rule.",
+        "calibration": dict(n_calibration=int(nulls.size),
+                            minimum_resolvable_fap=1. / (nulls.size + 1) if nulls.size else None,
+                            operating_point_resolved=bool(np.isfinite(threshold)),
+                            threshold_rule="strict SDE exceedance of the +1-FAP order-statistic threshold; ties are conservative",
+                            threshold_reuse="Calibration nulls also rank candidates; this is development calibration, not independent validation. Held-out null evaluation is recorded by the CLI when available."),
+        "eb_rejected": _metric(eb_rejected, labels.count("eclipsing_binary_fp")) if np.isfinite(threshold) else _metric(0,0),
+        "quiet_false_alarm": _metric(quiet_false_alarm, labels.count("quiet")) if np.isfinite(threshold) else _metric(0,0),
     }
 
 
 def _solar_duration(period: float, factor: float) -> float:
     return (2.0 * (SOLAR_CENTRAL_HOURS / 24.0)
             * (float(period) / PERIOD_REFERENCE_DAYS) ** (1.0 / 3.0) * float(factor))
+
+
+def _injection_outcomes(candidates, period, epoch, duration, span):
+    """Evaluate every returned signal; calibrated recovery uses a fixed 1% FAP."""
+    matches = [c for c in candidates if is_recovered(c.period, period, duration, span)]
+    accepted = [c for c in matches if np.isfinite(c.fap) and c.fap <= .01]
+    exact = [c for c in accepted if abs(c.period-period) * max(span/period,1.) <= .5*duration]
+    aligned = []
+    for c in accepted:
+        if not np.isfinite(c.t0):
+            continue
+        clock = min(c.period,period)
+        offset = abs((c.t0-epoch+.5*clock)%clock-.5*clock)
+        # Timing drift is tested separately by is_recovered; this also requires
+        # one shared event phase within half the injected duration.
+        if offset <= .5*duration:
+            aligned.append(c)
+    best = min(accepted or matches,key=lambda c:abs(c.period-period)) if matches else None
+    return dict(recovered=bool(matches), recovered_at_1pct_fap=bool(accepted),
+                exact_recovered_at_1pct_fap=bool(exact),
+                aligned_recovered_at_1pct_fap=bool(aligned),
+                matched_period=float(best.period) if best else np.nan,
+                matched_fap=float(best.fap) if best else np.nan,
+                matched_depth=float(best.depth) if best else np.nan)
+
+
+def _array_fingerprint(lc):
+    return hashlib.sha256(b''.join(np.asarray(a,float).tobytes()
+        for a in (lc.time,lc.flux,lc.flux_err))).hexdigest()
 
 
 def _one_injection(task: dict) -> dict | None:
@@ -234,6 +289,7 @@ def _one_injection(task: dict) -> dict | None:
         t0 = float(lc.time.min() + task["rng_epoch"] * task["period"])
         injected = inject_transit(lc, task["period"], t0, task["depth"],
                                   task["duration"], task["exposure_days"])
+        injected_hash = _array_fingerprint(injected)
         result = task["pipeline_fn"](injected)
         candidates = list(getattr(result, "candidates", []) or [])
         best = max(candidates, key=lambda c: float(c.sde)
@@ -244,11 +300,16 @@ def _one_injection(task: dict) -> dict | None:
             "depth": float(task["depth"]),
             "duration": float(task["duration"]),
             "snr": float(best.snr) if best is not None else float("nan"),
-            "recovered": bool(best is not None and is_recovered(
-                best.period, task["period"], task["duration"], span)),
+            **_injection_outcomes(candidates,task["period"],t0,task["duration"],span),
+            "trial_id": int(task["trial_id"]), "epoch": t0,
+            "source_data_sha256": _array_fingerprint(lc),
+            "injected_data_sha256": injected_hash,
+            "input_points": len(lc.time), "span_days": span,
+            "candidates_json": json.dumps(to_jsonable(candidates), sort_keys=True),
             "sde": float(best.sde) if best is not None else float("nan"),
             "cand_period": float(best.period) if best is not None else float("nan"),
             "cand_depth": float(best.depth) if best is not None else float("nan"),
+            "injection_model": injected.meta.get("injection_model", "unknown"),
             "seed": int(task["seed"]),
         }
     except Exception as exc:  # noqa: BLE001 - one failed injection must not stop the run
@@ -292,6 +353,7 @@ def injection_recovery(star_ids, mission, grid, pipeline_fn, n_per_cell=3, seed=
                     continue
                 for _ in range(int(n_per_cell)):
                     tasks.append({
+                        "trial_id": index,
                         "star_id": star_ids[index % len(star_ids)],
                         "mission": mission,
                         "period": period,
@@ -314,5 +376,8 @@ def injection_recovery(star_ids, mission, grid, pipeline_fn, n_per_cell=3, seed=
             delayed(_one_injection)(task) for task in tasks)
     rows = [row for row in rows if row is not None]
     columns = ["star_id", "period", "depth", "duration", "snr", "recovered", "sde",
-               "cand_period", "cand_depth", "seed"]
+               "cand_period", "cand_depth", "seed", "trial_id", "epoch", "injection_model",
+               "source_data_sha256", "injected_data_sha256", "input_points",
+               "recovered_at_1pct_fap", "exact_recovered_at_1pct_fap",
+               "aligned_recovered_at_1pct_fap", "matched_period", "matched_fap", "matched_depth", "span_days", "candidates_json"]
     return pd.DataFrame(rows, columns=columns)

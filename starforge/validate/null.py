@@ -48,13 +48,16 @@ def _null_row(task: dict) -> dict | None:
             raise ValueError(f"unknown null mode {mode!r}")
         result = task["pipeline_fn"](lc)
         best = _best_candidate(result)
+        passes = getattr(getattr(result, "search", None), "meta", {}).get("passes", [])
+        finite_passes = [p for p in passes if np.isfinite(p.get("sde", np.nan))]
+        peak = max(finite_passes, key=lambda p: p["sde"]) if finite_passes else None
         detector = str(getattr(getattr(result, "search", None), "detector_used", "")
                        or (best.detector if best is not None else ""))
         return {
             "star_id": task["star_id"],
             "mode": mode,
-            "sde_top": float(best.sde) if best is not None else 0.0,
-            "period_top": float(best.period) if best is not None else float("nan"),
+            "sde_top": float(peak["sde"]) if peak else (float(best.sde) if best is not None else 0.0),
+            "period_top": float(peak["period"]) if peak else (float(best.period) if best is not None else float("nan")),
             "n_candidates": len(list(getattr(result, "candidates", []) or [])),
             "detector": detector,
         }

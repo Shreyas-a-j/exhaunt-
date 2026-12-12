@@ -100,3 +100,20 @@ def test_worker_task_carries_offline_and_author_policy(fixture_loader, monkeypat
     specs[0].update(offline=True, author='EVEREST')
     assert len(run_pair_controls(['A'], 'k2', specs, _pair_fn)) == 1
     assert seen[0]['offline'] is True and seen[0]['author'] == 'EVEREST'
+
+
+def test_worker_rejects_mismatched_time_coordinates(fixture_loader,monkeypatch):
+    from starforge.data import loader
+    seen=[]
+    def load(*args,**kwargs):
+        seen.append(kwargs)
+        lc=fixture_loader(*args,**kwargs)
+        lc.meta.update(time_format='bkjd',time_scale='tdb',time_reference_jd=2454833.)
+        return lc
+    monkeypatch.setattr(loader,'load_star',load)
+    specs=make_pair_specs(1,0,.0048,9.48,.15,.14,.002,.0015,seed=0)
+    specs[0].update(max_points=100,time_coordinates=dict(time_scale='utc'))
+    assert run_pair_controls(['A'],'k2',specs,_pair_fn).empty
+    assert seen[0]['max_points']==100
+    specs[0]['time_coordinates']=dict(time_format='bkjd',time_scale='tdb',time_reference_jd=2454833.)
+    assert len(run_pair_controls(['A'],'k2',specs,_pair_fn))==1

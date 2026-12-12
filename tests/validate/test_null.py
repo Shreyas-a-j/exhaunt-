@@ -77,3 +77,13 @@ def test_null_table_skips_failed_stars_and_unknown_modes(fixture_loader):
     assert list(table.columns) == ["star_id", "mode", "sde_top", "period_top",
                                    "n_candidates", "detector"]
 
+
+
+def test_null_statistic_is_not_censored_by_candidate_threshold(fixture_loader):
+    def below(lc):
+        result=_empty_pipeline(lc)
+        result.search.meta={'passes':[{'sde':4.2,'period':3.1}]}
+        return result
+    table=build_null_table(['A'],'kepler',below)
+    assert table.iloc[0]['sde_top']==4.2
+    assert table.iloc[0]['period_top']==3.1
