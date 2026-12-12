@@ -59,8 +59,8 @@ def test_cli_offline_passes_offline_true_to_every_loader_call(
         return fixture_loader(star_id, mission, **kwargs)
 
     monkeypatch.setattr(loader, "load_star", spy)
-    code = main(["--offline", "--out", str(tmp_path / "results"), "--n-planets", "1",
-                 "--n-eb", "0", "--n-quiet", "1", "--n-null", "1",
+    code = main(["--offline", "--detector", "bls", "--out", str(tmp_path / "results"),
+                 "--n-planets", "1", "--n-eb", "0", "--n-quiet", "1", "--n-null", "1",
                  "--n-injection-per-cell", "1", "--n-jobs", "1"])
     assert code == 0
     assert seen
@@ -69,9 +69,9 @@ def test_cli_offline_passes_offline_true_to_every_loader_call(
 
 def test_cli_writes_accuracy_and_null_outputs_offline(tmp_path, fixture_loader):
     out = tmp_path / "results"
-    code = main(["--offline", "--out", str(out), "--n-planets", "1", "--n-eb", "1",
-                 "--n-quiet", "1", "--n-null", "2", "--n-injection-per-cell", "1",
-                 "--n-jobs", "1"])
+    code = main(["--offline", "--detector", "bls", "--out", str(out),
+                 "--n-planets", "1", "--n-eb", "1", "--n-quiet", "1", "--n-null", "2",
+                 "--n-injection-per-cell", "1", "--n-jobs", "1"])
     assert code == 0
     assert (out / "accuracy.json").exists()
     assert (out / "null_table.parquet").exists()
