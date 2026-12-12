@@ -8,13 +8,14 @@ from __future__ import annotations
 
 import logging
 import hashlib
+import json
 import math
 from datetime import date
 from statistics import NormalDist
 
 import numpy as np
 
-from ..contracts import Candidate
+from ..contracts import Candidate, to_jsonable
 from .inject import inject_transit
 
 LOG = logging.getLogger(__name__)
@@ -303,7 +304,8 @@ def _one_injection(task: dict) -> dict | None:
             "trial_id": int(task["trial_id"]), "epoch": t0,
             "source_data_sha256": _array_fingerprint(lc),
             "injected_data_sha256": injected_hash,
-            "input_points": len(lc.time),
+            "input_points": len(lc.time), "span_days": span,
+            "candidates_json": json.dumps(to_jsonable(candidates), sort_keys=True),
             "sde": float(best.sde) if best is not None else float("nan"),
             "cand_period": float(best.period) if best is not None else float("nan"),
             "cand_depth": float(best.depth) if best is not None else float("nan"),
@@ -377,5 +379,5 @@ def injection_recovery(star_ids, mission, grid, pipeline_fn, n_per_cell=3, seed=
                "cand_period", "cand_depth", "seed", "trial_id", "epoch", "injection_model",
                "source_data_sha256", "injected_data_sha256", "input_points",
                "recovered_at_1pct_fap", "exact_recovered_at_1pct_fap",
-               "aligned_recovered_at_1pct_fap", "matched_period", "matched_fap", "matched_depth"]
+               "aligned_recovered_at_1pct_fap", "matched_period", "matched_fap", "matched_depth", "span_days", "candidates_json"]
     return pd.DataFrame(rows, columns=columns)
