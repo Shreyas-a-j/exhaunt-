@@ -40,7 +40,8 @@ def parse_args(argv=None):
     parser.add_argument('--out', default=str(DEFAULT_OUT))
     parser.add_argument('--cache-dir', default='data/cache')
     parser.add_argument('--offline', action='store_true')
-    parser.add_argument('--detector', default='bls', choices=['bls', 'tls', 'auto'])
+    parser.add_argument('--detector', default='tls_gp', choices=['tls_gp', 'bls', 'tls', 'auto'])
+    parser.add_argument('--max-points', type=int, default=None)
     parser.add_argument('--null', default=None, help='Layer 1 SDE null table')
     parser.add_argument('--control-stars', help='quiet base-star list in the same mission')
     parser.add_argument('--control-author', default=None)
@@ -80,7 +81,7 @@ def _select_pair(candidates):
 
 
 @contextmanager
-def _control_loader(offline, author):
+def _control_loader(offline, author, max_points=None):
     """Apply download policy to D's frozen loader call, including thread workers."""
     from starforge.data import loader
     original = loader.load_star
@@ -88,6 +89,8 @@ def _control_loader(offline, author):
     def load(*args, **kwargs):
         kwargs['offline'] = bool(offline)
         kwargs.setdefault('author', author)
+        if max_points is not None:
+            kwargs['max_points'] = max_points
         return original(*args, **kwargs)
 
     loader.load_star = load
@@ -155,19 +158,29 @@ def main(argv=None):
                    detector=args.detector, kernel=args.kernel, seed=args.seed)
     try:
         lc = load_star(args.star, args.mission, cache_dir=args.cache_dir,
-                       author=args.author, offline=args.offline)
-        cfg = Config(detector=args.detector, window_days=args.window_days)
-        null_sde = load_null_sde(args.null)
-        result = process_star(lc, cfg, null_sde=null_sde or None)
+                       author=args.author, offline=args.offline, max_points=args.max_points)
+        cfg = Config(detector=args.detector, window_days=args.window_days, max_points=args.max_points)
+        result = process_star(lc, cfg, null_sde=None)
+        if args.null:
+            from starforge.rank.score import score_and_rank
+            actual = result.search.detector_used
+            matched = load_null_sde(args.null, actual, cfg, args.mission)
+            result.candidates = score_and_rank(result.candidates, matched)
         pair = _select_pair(result.candidates)
         if pair is None:
             summary['search_mode'] = 'targeted'
             targeted = replace(cfg, period_min=9.3, period_max=9.7, n_max=2)
-            result = process_star(lc, targeted, null_sde=null_sde or None)
+            result = process_star(lc, targeted, null_sde=None)
+            if args.null:
+                actual = result.search.detector_used
+                result.candidates = score_and_rank(result.candidates, load_null_sde(args.null, actual, targeted, args.mission))
             pair = _select_pair(result.candidates)
         summary['n_candidates'] = len(result.candidates)
         summary['input_points'] = int(lc.time.size)
         summary['flux_err_source'] = lc.meta.get('flux_err_source', 'flux_err')
+        summary['time_coordinates'] = {key:lc.meta.get(key) for key in ('time_format','time_scale','time_reference_jd')}
+        summary['search_provenance'] = result.search.meta if hasattr(result, 'search') else {}
+        summary['max_points'] = args.max_points
         if pair is None:
             summary['note'] = 'No two independent near-equal-period signals were recovered, including the recorded targeted retry.'
             _write_outputs(out, summary, profile, controls, started)
@@ -198,7 +211,8 @@ def main(argv=None):
                                 durations=[first.duration, second.duration],
                                 exposure_days=pair_cfg.exposure_days, data_sha256=fingerprint,
                                 kernel=args.kernel, grid_n=args.grid_n,
-                                grid_halfwidth=args.grid_halfwidth, window_days=args.window_days)
+                                grid_halfwidth=args.grid_halfwidth, window_days=args.window_days,
+                                time_coordinates=summary['time_coordinates'], max_points=args.max_points)
         if args.controls:
             summary['controls_source'] = 'validated saved table'
             controls = pd.read_parquet(args.controls)
@@ -216,7 +230,10 @@ def main(argv=None):
 
             control_author = args.control_author or args.author
             for spec in specs:
-                spec.update(offline=args.offline, author=control_author)
+                spec.update(offline=args.offline, author=control_author, max_points=args.max_points)
+                coordinates=summary['time_coordinates']
+                if coordinates.get('time_scale') not in (None,'unknown'):
+                    spec['time_coordinates']=coordinates
             run_meta = dict(seed=args.seed, n_null=args.n_null, n_alt=args.n_alt,
                             dp_alt=args.dp_alt, bases=bases, author=control_author,
                             batch_size=args.batch_size)
@@ -233,7 +250,7 @@ def main(argv=None):
             summary['resumed_specs'] = completed
             summary['controls_source'] = 'checkpoint' if completed else 'generated'
             profile.to_parquet(out / 'pair_profile.parquet', index=False)
-            with _control_loader(args.offline, control_author), \
+            with _control_loader(args.offline, control_author, args.max_points), \
                     parallel_config(backend='loky', inner_max_num_threads=1):
                 for offset in range(completed, len(specs), args.batch_size):
                     batch = specs[offset:offset + args.batch_size]

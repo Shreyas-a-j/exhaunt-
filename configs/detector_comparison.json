@@ -1,0 +1,56 @@
+{
+  "purpose": "Paired detector comparison; record all cases, not only favourable outcomes",
+  "detectors": [
+    "tls_gp",
+    "bls"
+  ],
+  "mission": "kepler",
+  "truth_sample": {
+    "n_planets": 5,
+    "n_eb": 2,
+    "n_quiet": 2,
+    "seed": 0
+  },
+  "max_points": 5000,
+  "period_min": 0.5,
+  "period_max": null,
+  "window_days": 1.0,
+  "clip_sigma": 4.0,
+  "protect_margin": 0.25,
+  "n_max": 3,
+  "far": 0.01,
+  "null_trials_per_detector": 2000,
+  "null_seed": 0,
+  "injection_grid": {
+    "period": [
+      1.0,
+      5.0,
+      10.0
+    ],
+    "depth": [
+      0.0002,
+      0.0005,
+      0.001,
+      0.003
+    ],
+    "duration_factor": [
+      0.5,
+      1.0
+    ]
+  },
+  "injections_per_cell": 3,
+  "injection_seed": 42,
+  "comparison": "Same input arrays and injected cases; separate detector-matched thresholds, 1000 calibration and 1000 held-out null streams each",
+  "limits": "Conditional noise simulations on the recorded quiet bases; small observed truth sample; no universal superiority or planet-probability claim",
+  "timing_repeats": 3,
+  "recovery_definition": "Report period recovery, exact-period recovery and period-plus-epoch recovery separately; calibrated detections require empirical FAP <= 0.01. Epoch alignment uses half the injected duration.",
+  "metrics": [
+    "known-planet recovery",
+    "exact versus harmonic recovery",
+    "held-out false alarms",
+    "paired injection recovery at 1% FAP",
+    "paired exact McNemar test",
+    "injected peak-depth error on common recoveries",
+    "warm end-to-end runtime"
+  ]
+}

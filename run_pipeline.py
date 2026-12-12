@@ -19,6 +19,9 @@ import argparse
 import json
 import sys
 import time
+from dataclasses import asdict
+import hashlib
+import importlib.metadata
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -42,7 +45,7 @@ def read_star_list(path) -> list[str]:
     return [line.strip() for line in lines if line.strip() and not line.lstrip().startswith("#")]
 
 
-def load_null_sde(path, detector=None):
+def load_null_sde(path, detector=None, config=None, mission=None):
     if not path:
         return []
     path = Path(path)
@@ -53,6 +56,33 @@ def load_null_sde(path, detector=None):
         import pandas as pd
 
         frame = pd.read_parquet(path)
+        if "split" in frame:
+            frame = frame[frame["split"] == "calibration"]
+        if mission is not None and frame.attrs.get("experiment", {}).get("mission") != mission:
+            print("[warn] null mission does not match this run; FAP remains uncalibrated")
+            return []
+        if config is not None and detector in ("tls_gp", "bls"):
+            experiment = frame.attrs.get("experiment", {})
+            expected = experiment.get("config")
+            current = asdict(config)
+            current["detector"] = detector
+            if expected is None or any(current.get(key) != value for key, value in expected.items() if key != "n_jobs"):
+                print("[warn] null settings do not match this run; FAP remains uncalibrated")
+                return []
+            package = "transitleastsquares" if detector == "tls_gp" else "astropy"
+            actual_source = json.loads(importlib.metadata.distribution(package).read_text("direct_url.json") or "{}")
+            if experiment.get("detector_source") != actual_source:
+                print("[warn] null code revision differs from the installed detector; FAP remains uncalibrated")
+                return []
+            version = importlib.metadata.version(package)
+            if detector == "bls":
+                from starforge.detect.search import BLS_IMPLEMENTATION
+                if experiment.get("detector_implementation") != BLS_IMPLEMENTATION:
+                    print("[warn] BLS null grid/objective differs; FAP remains uncalibrated")
+                    return []
+            if experiment.get("detector_version") != version:
+                print("[warn] null version differs from the installed detector; FAP remains uncalibrated")
+                return []
         if detector is not None:
             if "detector" not in frame:
                 print("[warn] null table has no detector provenance; FAP remains uncalibrated")
@@ -132,28 +162,42 @@ def _write_star(path: Path, result, lc) -> None:
         n_quality=int(removed.get("quality", 0) or 0),
         n_nan=int(removed.get("nan", 0) or 0),
         n_clipped=int(removed.get("positive_outliers", 0) or 0),
+        time_reference_jd=float(lc.meta.get("time_reference_jd", np.nan)),
     )
 
 
 def run(stars, mission="kepler", out=DEFAULT_OUT, detector="auto", n_jobs=1,
-        author=None, offline=False, null_path=None, verbose=True):
+        author=None, offline=False, null_path=None, verbose=True, max_points=None,
+        window_days=1., clip_sigma=4., period_min=.5, period_max=None, sde_min=7., far=.01,
+        protect_margin=.25):
     out = Path(out)
     (out / "stars").mkdir(parents=True, exist_ok=True)
     null_sde = load_null_sde(null_path)
-    cfg = Config(detector=detector, n_jobs=n_jobs)
+    cfg = Config(detector=detector, n_jobs=n_jobs, max_points=max_points,
+                 window_days=window_days, clip_sigma=clip_sigma, period_min=period_min,
+                 period_max=period_max, sde_min=sde_min, far=far, protect_margin=protect_margin)
 
     all_candidates = []
+    few_event_candidates = []
     manifest = {
         "generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "mission": mission,
         "detector_requested": detector,
         "offline": bool(offline),
+        "config": asdict(cfg),
+        "calibration_note": "Only detector/version/configuration-matched calibration rows set FAP. Held-out test rows are excluded. Pooled quiet-star parametric controls condition on the recorded source population; they are not independent observed stars or a survey-wide false-discovery guarantee.",
         "null_source_rows": len(null_sde),
         "null_rows": 0,
         "n_stars_requested": len(stars),
         "stars": [],
         "failures": [],
     }
+    if null_path and Path(null_path).exists():
+        import pandas as pd
+        calibration_frame = pd.read_parquet(null_path)
+        manifest["null_experiment"] = calibration_frame.attrs.get("experiment", {})
+        manifest["null_file_sha256"] = hashlib.sha256(Path(null_path).read_bytes()).hexdigest()
+        manifest["null_file_rows"] = len(calibration_frame)
     started = time.perf_counter()
 
     for star_id in stars:
@@ -161,11 +205,13 @@ def run(stars, mission="kepler", out=DEFAULT_OUT, detector="auto", n_jobs=1,
         try:
             from starforge.data.loader import load_star
 
-            lc = load_star(star_id, mission, author=author, offline=offline)
+            lc = load_star(star_id, mission, author=author, offline=offline, max_points=max_points)
             result = process_star(lc, cfg, null_sde=None)
             from starforge.rank.score import score_and_rank
-            matching_null = load_null_sde(null_path, result.search.detector_used)
-            result.candidates = score_and_rank(result.candidates, matching_null)
+            matching_null = load_null_sde(null_path, result.search.detector_used, cfg, mission)
+            short = list(getattr(result, "few_event_candidates", []) or [])
+            result.candidates = score_and_rank(result.candidates + short, matching_null)
+            few_event_candidates.extend(short)
             manifest["null_rows"] = max(manifest["null_rows"], len(matching_null))
             npz_path = out / "stars" / f"{slugify(star_id)}.npz"
             _write_star(npz_path, result, lc)
@@ -174,6 +220,13 @@ def run(stars, mission="kepler", out=DEFAULT_OUT, detector="auto", n_jobs=1,
             manifest["stars"].append({
                 "star_id": star_id,
                 "candidates": len(result.candidates),
+                "few_event_candidates": len(short),
+                "search": getattr(result.search, "meta", {}),
+                "cleaning": result.clean.meta.get("cleaning", {}),
+                "time": {key: lc.meta.get(key) for key in ("time_format", "time_scale", "time_reference_jd", "time_unit", "time_metadata_source")},
+                "input_points": int(lc.time.size),
+                "span_days": float(np.ptp(lc.time)),
+                "data_sha256": hashlib.sha256(b''.join(np.asarray(a, float).tobytes() for a in (lc.time, lc.flux, lc.flux_err))).hexdigest(),
                 "detector_used": result.search.detector_used,
                 "null_rows": len(matching_null),
                 "source": {key: lc.meta.get(key) for key in
@@ -192,14 +245,16 @@ def run(stars, mission="kepler", out=DEFAULT_OUT, detector="auto", n_jobs=1,
     ranked = _global_rank(all_candidates)
     candidates_path = out / "candidates.json"
     candidates_path.write_text(json.dumps(to_jsonable(ranked), indent=2))
+    (out / "few_event_candidates.json").write_text(json.dumps(to_jsonable(few_event_candidates), indent=2))
     manifest["n_candidates"] = len(ranked)
+    manifest["n_few_event_candidates"] = len(few_event_candidates)
     manifest["seconds_total"] = round(time.perf_counter() - started, 3)
-    (out / "run_manifest.json").write_text(json.dumps(manifest, indent=2))
+    (out / "run_manifest.json").write_text(json.dumps(to_jsonable(manifest), indent=2))
 
     if verbose:
         print(f"wrote {candidates_path} ({len(ranked)} candidates) "
               f"and {len(manifest['stars'])} star file(s)")
-    return {"candidates": ranked, "manifest": manifest}
+    return {"candidates": ranked, "few_event_candidates": few_event_candidates, "manifest": manifest}
 
 
 def parse_args(argv=None):
@@ -210,6 +265,14 @@ def parse_args(argv=None):
     parser.add_argument("--detector", default="auto",
                         choices=["auto", "tls_gp", "tls", "bls"])
     parser.add_argument("--n-jobs", type=int, default=1)
+    parser.add_argument("--max-points", type=int, default=None)
+    parser.add_argument("--window-days", type=float, default=1.)
+    parser.add_argument("--clip-sigma", type=float, default=4.)
+    parser.add_argument("--protect-margin", type=float, default=.25)
+    parser.add_argument("--period-min", type=float, default=.5)
+    parser.add_argument("--period-max", type=float, default=None)
+    parser.add_argument("--sde-min", type=float, default=7.)
+    parser.add_argument("--far", type=float, default=.01)
     parser.add_argument("--author", default=None, help="K2 author, e.g. EVEREST")
     parser.add_argument("--null", default=None,
                         help="null_table.parquet from the validation harness")
@@ -230,7 +293,9 @@ def main(argv=None) -> int:
         return 2
     result = run(stars, mission=args.mission, out=args.out, detector=args.detector,
         n_jobs=args.n_jobs, author=args.author, offline=args.offline,
-        null_path=args.null)
+        null_path=args.null, max_points=args.max_points, window_days=args.window_days,
+        clip_sigma=args.clip_sigma, protect_margin=args.protect_margin,
+        period_min=args.period_min, period_max=args.period_max, sde_min=args.sde_min, far=args.far)
     return 0 if result["manifest"]["stars"] else 1
 
 

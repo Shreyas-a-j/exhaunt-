@@ -113,7 +113,12 @@ def score_and_rank(cands, null_sde) -> list[Candidate]:
         c.tier = _tier(c)
         if not has_null and "no null sample" not in (c.notes or ""):
             c.notes = ((c.notes + " ") if c.notes else "") + "no null sample: FAP not calibrated"
-    ordered = sorted(cands, key=_sort_key)
+    for c in cands:
+        if c.n_transits < 3:
+            c.rank = 0
+            if "outside primary ranking" not in (c.notes or ""):
+                c.notes = ((c.notes + "; ") if c.notes else "") + "fewer than 3 observed events: outside primary ranking"
+    ordered = sorted((c for c in cands if c.n_transits >= 3), key=_sort_key)
     for i, c in enumerate(ordered, start=1):
         c.rank = i
     return ordered

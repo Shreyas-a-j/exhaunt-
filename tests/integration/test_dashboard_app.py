@@ -19,7 +19,7 @@ def test_every_dashboard_page_renders_without_exception():
     at = AppTest.from_file(str(APP), default_timeout=60).run()
     assert not at.exception
 
-    for page in ("Candidate quick check", "Accuracy", "Case study", "Leaderboard"):
+    for page in ("Candidate quick check", "Accuracy", "Compare detectors", "Case study", "Leaderboard"):
         at.sidebar.radio[0].set_value(page).run()
         assert not at.exception, f"{page} raised {[str(e) for e in at.exception]}"
 
