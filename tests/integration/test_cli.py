@@ -30,7 +30,7 @@ def test_calibration_uses_the_detector_that_actually_ran(tmp_path, stub_loader, 
                           'detector': ['tls', 'tls', 'bls', 'bls']})
     frame.attrs['experiment'] = dict(config=asdict(Config(detector='bls')),
         detector_version=importlib.metadata.version('astropy'), detector_source={},
-        detector_implementation=BLS_IMPLEMENTATION, calibration_statistic='bls_depth_snr', mission='kepler')
+        detector_implementation=BLS_IMPLEMENTATION, calibration_statistic='bls_residual_scaled_depth_snr', mission='kepler')
     frame.to_parquet(null)
     result = run(['A'], out=tmp_path / 'out', detector='auto', offline=True,
                  null_path=null, verbose=False)
@@ -89,7 +89,7 @@ def test_bls_legacy_sde_null_is_rejected(tmp_path):
     table.to_parquet(path)
     assert load_null_sde(path, 'bls', cfg) == []
     table['statistic_top'] = [30.]
-    table.attrs['experiment']['calibration_statistic'] = 'bls_depth_snr'
+    table.attrs['experiment']['calibration_statistic'] = 'bls_residual_scaled_depth_snr'
     table.to_parquet(path)
     assert load_null_sde(path, 'bls', cfg) == [30.]
     table.attrs['experiment']['calibration_statistic'] = 'wrong'
