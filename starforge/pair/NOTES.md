@@ -45,32 +45,28 @@ Fixture cadence, P = 5.0, t0 = 1.2, duration = 0.12 d:
 `supersample_factor=7` is rejected by batman when `exp_time=0`, so the code uses 1
 in that case (unit-tested both ways).
 
-### `pair_lambda` — `PairConfig()` (41 points, ±0.02 d, spacing 0.001 d)
+### Joint-fit completion audit
 
-Measured on the rebased branch, so `clean_lightcurve` is B's real wotan cleaner
-(1–3 positive outliers clipped on these synthetic curves; `n` in the table is the
-point count after cleaning). Earlier stub-cleaner runs agreed to within a few
-percent of `lam`; the null and offset rows below are the current numbers.
+The earlier pair-likelihood table has been removed: it was produced before a
+covariance-weighting bug was corrected and must not support a scientific claim.
+The corrected normal equations use X.T @ C^-1 @ X and X.T @ C^-1 @ y, rather than
+applying C^-1 twice to template/depth terms. An independent dense, nonuniform,
+correlated-covariance regression verifies depths and their covariance.
 
-| Curve | Inputs | n | lam | dP_hat (d) | signal_lost | runtime_s |
-|---|---|---|---|---|---|---|
-| pair fixture | P1 = 9.4883, P2 = 9.4835 (true offset) | 3499 | **78.212** | 0.00500 | False | 9.41 |
-| pair fixture | P1 = P2 = 9.4883, same phase | 3499 | **0.492** | −0.00400 | True | 6.67 |
-| single-planet fixture | P1 = P2 = 5.0, epochs half a period apart | 3497 | **0.000** | 0.00000 | True | 6.73 |
-| single-planet fixture | P1 = 5.0, P2 = 5.02 | 3497 | **5263.584** | −0.02000 | False | 6.77 |
+`profile_dP` now searches a data-derived nuisance-period range covering transit
+drift from coarse detector seeds, and refines the period and both epochs with
+bounded Powell optimisation at every offset, including zero. Template/inverse
+solves are reused within the grid. Even-sized requested grids explicitly include
+the actual zero-offset reference. The cleaning-window setting is forwarded to
+control fits. Public contracts and dependencies are unchanged.
 
-Reading of the last row: with P2 = 5.02 the profile midpoint is Pm = 5.01, so the
-`dP = 0` reference is a single period at 5.01, which misses the real 5.0-d transits;
-the large `lam` is the cost of that miss, not evidence for two planets. The null
-control must pair **two signals that share the true period** (as in row 3 and in
-`tests/pair/test_joint.py::test_shared_period_lambda_is_smaller_than_offset_lambda`),
-not perturb one candidate's period.
+Measured synthetic regression command:
 
-`profile_dP` searches Pm on a local grid of ±one period step around the input mean
-and T1, T2 on ±one epoch step; it does not refine with scipy. `dP_hat` therefore has
-the 0.001 d grid granularity, and `lam` is anchored at the input mean period. This is
-the specified local profile, not a global period search.
+```sh
+/tmp/sf-venv/bin/python -m pytest tests/pair/test_joint.py -k 'coarse or gls_matches' -q -s
+```
 
-`lam` is **not calibrated**: it is `2 * (max loglike − loglike at dP = 0)`. The
-significance threshold and the power come from D's injection controls, never from a
-chi-squared table.
+Printed common-profile loglike 24818.08645506319 versus 24817.955685903988 for the
+true fixed templates; both tests passed. This is a numerical regression on the
+committed synthetic fixture, not a target-system result. The real target profile
+and its independent injection controls are written by `run_case_study.py`.

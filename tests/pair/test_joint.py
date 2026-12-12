@@ -76,6 +76,29 @@ def test_template_invalid_period_is_zero():
 
 
 # --------------------------------------------------------------------- fixed templates
+def test_gls_matches_dense_nonuniform_correlated_covariance():
+    time = np.arange(8.0)
+    s1 = np.array([0., 1., 0., 0., 1., 0., 0., 0.])
+    s2 = np.array([0., 0., 1., 0., 0., 1., 0., 0.])
+    covariance = np.diag(np.linspace(0.4, 2., time.size))
+    covariance += 0.1 * np.exp(-np.abs(time[:, None] - time[None, :]))
+    design = np.column_stack([np.ones(time.size), -s1, -s2])
+    y = design @ np.array([0.02, 0.2, 0.1]) + np.array([.01, -.02, .03, 0, -.01, .02, 0, -.01])
+
+    class DenseNoise:
+        logdet = np.linalg.slogdet(covariance)[1]
+
+        def solve(self, value):
+            return np.linalg.solve(covariance, value)
+
+    normal = design.T @ np.linalg.solve(covariance, design)
+    expected = np.linalg.solve(normal, design.T @ np.linalg.solve(covariance, y))
+    result = fit_joint(_clean(time, 1 + y, np.sqrt(np.diag(covariance))),
+                       DenseNoise(), s1, s2, "diff")
+    np.testing.assert_allclose(result.depths, expected[1:], rtol=1e-10)
+    np.testing.assert_allclose(result.depth_cov, np.linalg.inv(normal)[1:, 1:])
+
+
 def test_fit_joint_recovers_injected_depths_with_fixed_templates():
     time = _time()
     rng = np.random.default_rng(5)
@@ -208,6 +231,18 @@ def test_shared_period_lambda_is_smaller_than_offset_lambda():
     assert shared < 1.0
 
 
+def test_common_profile_refines_a_coarse_detector_period_seed():
+    clean, noise, s1, s2 = _pair_data(9.4883, 9.4883)
+    truth = fit_joint(clean, noise,
+                      make_template(clean.time, s1.period, s1.t0, s1.duration),
+                      make_template(clean.time, s2.period, s2.t0, s2.duration), 'common')
+    s1.period -= .006
+    s2.period -= .006
+    profile = profile_dP(clean, noise, s1, s2, [0.])
+    print('common profile improvement:', profile.iloc[0].loglike, 'true-template:', truth.loglike)
+    assert profile.iloc[0].loglike >= truth.loglike - 1.
+
+
 # --------------------------------------------------------------------- entry point
 def test_pair_lambda_returns_a_result_and_never_raises():
     data = np.load(FIXTURE)
@@ -230,3 +265,29 @@ def test_pair_lambda_never_raises_on_bad_input():
                          PairConfig())
     assert result.lam == 0.0
     assert result.signal_lost is True
+
+
+def test_pair_lambda_includes_null_on_even_grid_and_forwards_cleaning_window(monkeypatch):
+    import pandas as pd
+    from starforge.data import clean as cleaning
+    from starforge.pair import joint, noise
+    data = np.load(FIXTURE)
+    lc = LightCurve('fixture', 'kepler', data['time'], data['flux'], data['flux_err'])
+    seen = []
+    original = cleaning.clean_lightcurve
+
+    def cleaner(*args, **kwargs):
+        seen.append(kwargs['window_days'])
+        return original(*args, **kwargs)
+
+    def profile(clean, noise, one, two, grid, exposure):
+        assert np.count_nonzero(grid == 0.) == 1
+        return pd.DataFrame({'dP': grid, 'loglike': np.zeros(len(grid)),
+                             'signal_lost': np.zeros(len(grid), bool)})
+
+    monkeypatch.setattr(cleaning, 'clean_lightcurve', cleaner)
+    monkeypatch.setattr(noise, 'fit_noise', lambda *a: None)
+    monkeypatch.setattr(joint, 'profile_dP', profile)
+    cfg = SimpleNamespace(dP_grid_n=4, window_days=.7)
+    result = pair_lambda(lc, _signal(5., 1., .12), _signal(5., 3.5, .12), cfg)
+    assert result.signal_lost is False and seen == [.7]
