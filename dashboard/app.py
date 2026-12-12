@@ -145,6 +145,7 @@ def page_leaderboard(candidates):
     visible = _filter_candidates(candidates, tiers, query)
     if not visible:
         st.info("No signals match these filters. Try another star or include more statuses.")
+        _few_event_section()
         return
     table = _leaderboard_table(visible)
     st.caption(f"{len(visible)} of {len(candidates)} signals · stored rank order · select a row below")
@@ -355,8 +356,17 @@ def main():
     if da.is_stub():
         st.warning("Showing STUB display fixtures. Their numbers demonstrate the interface and are not measured scientific results.")
     candidates = da.load_candidates()
+    previous_page = st.session_state.get("_last_rendered_view")
+    st.session_state["_last_rendered_view"] = page
     {"Leaderboard": page_leaderboard, "Candidate quick check": lambda rows: page_quick_check(rows + da.load_few_event_candidates()),
      "Accuracy": lambda _: page_accuracy(), "Case study": lambda _: page_case_study()}[page](candidates)
+    if previous_page != page:
+        st.html("""<script>
+          requestAnimationFrame(() => {
+            const main = document.querySelector('[data-testid="stMain"]');
+            if (main) main.scrollTo({top: 0, behavior: 'auto'});
+          });
+        </script>""", unsafe_allow_javascript=True)
 
 
 if __name__ == "__main__":
