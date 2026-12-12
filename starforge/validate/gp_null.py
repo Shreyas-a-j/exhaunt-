@@ -95,6 +95,7 @@ def build_gp_null_table(star_ids, mission, pipeline_fn, cfg, n_trials=2000, seed
     experiment = dict(bases=bases,mission=mission,config=config,n_trials=n_trials,
                       seed=seed,source_data_sha256=fingerprints,
                       detector_version=importlib.metadata.version('transitleastsquares'),
+                      detector_source=json.loads(importlib.metadata.distribution('transitleastsquares').read_text('direct_url.json') or '{}'),
                       statistic='maximum uncensored SDE across every extraction pass',
                       generator='celerite2 RotationTerm + slow SHOTerm + measurement errors + jitter',
                       interpretation='Conditional fitted-noise simulations; repeated bases are not independent observed stars. Calibration/test streams are distinct.')
