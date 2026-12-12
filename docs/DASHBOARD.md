@@ -117,3 +117,9 @@ Streamlit smoke test is optional (B may add one).
 The leaderboard starts with a short six-column table. Select a row and use **Inspect selected candidate** to open its evidence. The quick check groups the four levels in a 2×2 grid; detailed flags and the periodogram sit in expanders. A glossary defines unfamiliar terms in the sidebar. Depths use ppm (fraction × 1,000,000). Fewer-than-three-event signals appear below the primary list in their own section.
 
 For TLS + GP, the page explicitly states that the detector searched screened raw flux; the Wotan flattened curve is a separate display/vetting product. Recorded source time coordinates and detector version are available in Search diagnostics. The comparison page reads `detector_comparison.json` only; missing results produce an information message, and a partial real directory cannot borrow fixture values.
+
+## Interactive product
+
+The Pipelines workspace has separate TLS 2.x + GP and standard BLS tabs, full-width zoomable stage graphs, an overview option, point-retention bars, a folded-transit close-up and a periodogram. CSV and PNG exports use stored data. The GP view labels the Wotan trend as a separate display product. Comparison and accuracy pages graph saved recovery intervals, runtimes and null distributions.
+
+Run buttons launch the CLI using the detector-matched calibration configuration. They serialize jobs, show status/logs, validate complete calibrated artifacts and atomically update a run index only after success. Outputs are immutable directories under results/runs; failed runs cannot replace the previous successful result. Accuracy is carried forward only for identical configuration and source-data hashes. Adaption is not called by this dashboard.

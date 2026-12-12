@@ -66,8 +66,11 @@ removed). To make this possible, `results/stars/<slug>.npz` also carries `time_i
 counts `n_quality`, `n_nan`, `n_clipped`; with an older npz the dashboard degrades to
 the three-panel raw+trend / cleaned / folded view instead of crashing.
 
-It reads only `results/` and falls back to `fixtures/stub_results/`. Folding and binning
-for display are allowed; recomputing science, re-cleaning, or re-ranking are not.
+Rendering reads only saved `results/` artifacts and falls back to `fixtures/stub_results/`.
+Folding and binning for display are allowed. Explicit user-triggered Run buttons may
+launch the project CLI with matching calibration into isolated output folders; they
+must preserve the previous successful run on failure. Rendering itself never
+re-cleans, detects, re-ranks, or recomputes scientific decisions.
 Missing files produce an information message, never a stack trace.
 
 ## 8. Honesty
