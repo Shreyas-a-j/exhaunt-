@@ -34,3 +34,9 @@ Zero, unavailable, unevaluated, fixture and measured values remain distinct.
 
 `app.py` arranges the view, `data_access.py` reads artifacts, `plots.py` handles
 allowed display folding/binning, and `style.css` contains presentation-only rules.
+
+The **Compare detectors** page reads `results/detector_comparison.json`. It shows
+paired injection outcomes, recovery intervals, held-out false alarms and measured
+warm runtime for TLS + GP and standard BLS. Until the comparison finishes, the
+page explains that no completed artifact is available. It never runs either
+search. Downloading the saved JSON includes the protocol and input hashes.

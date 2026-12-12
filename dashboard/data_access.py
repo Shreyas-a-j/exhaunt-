@@ -19,7 +19,7 @@ STUB_DIR = ROOT / "fixtures" / "stub_results"
 def results_dir() -> Path:
     """Real results when they exist, otherwise the committed dashboard fixture."""
     if any((RESULTS_DIR / name).exists() for name in
-           ("candidates.json", "accuracy.json", "pair_summary.json")):
+           ("candidates.json", "accuracy.json", "pair_summary.json", "detector_comparison.json")):
         return RESULTS_DIR
     return STUB_DIR
 
@@ -49,6 +49,10 @@ def load_few_event_candidates() -> list[dict]:
 
 def load_accuracy() -> dict | None:
     return load_json("accuracy.json")
+
+
+def load_detector_comparison() -> dict | None:
+    return load_json("detector_comparison.json")
 
 
 def load_pair_summary() -> dict | None:
