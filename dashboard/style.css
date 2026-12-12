@@ -1,0 +1,21 @@
+/* Native Streamlit controls keep their keyboard and theme behavior. */
+[data-testid="stMainBlockContainer"] {
+  max-width: 1320px;
+  padding-top: 2.4rem;
+  padding-bottom: 3rem;
+}
+h1 { font-size: clamp(1.8rem, 3vw, 2.5rem) !important; letter-spacing: -.035em; text-wrap: balance; }
+h2, h3 { letter-spacing: -.02em; text-wrap: balance; }
+[data-testid="stSidebar"] { border-right: 1px solid var(--border-color, #dce2e8); }
+[data-testid="stSidebar"] h2 { letter-spacing: -.04em; }
+[data-testid="stMetric"] { border-radius: 12px; }
+[data-testid="stMetricValue"] { font-size: clamp(1.3rem, 2.1vw, 1.9rem); font-variant-numeric: tabular-nums; }
+[data-testid="stCaptionContainer"] { line-height: 1.6; }
+[data-testid="stDataFrame"] { border-radius: 8px; }
+[data-testid="stExpander"] { border-radius: 10px; }
+[data-testid="stSidebar"] [role="radiogroup"] { gap: .65rem; }
+[data-testid="stSidebar"] [role="radiogroup"] label { padding: .3rem 0; }
+@media (max-width: 768px) {
+  [data-testid="stMainBlockContainer"] { padding: 1.3rem 1rem 2rem; }
+  h1 { font-size: 1.8rem !important; }
+}

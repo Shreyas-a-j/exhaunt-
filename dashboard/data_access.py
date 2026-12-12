@@ -42,6 +42,11 @@ def load_candidates() -> list[dict]:
     return list(load_json("candidates.json", []) or [])
 
 
+def load_few_event_candidates() -> list[dict]:
+    """Stored insufficient-coverage signals, kept outside the primary ranking."""
+    return list(load_json("few_event_candidates.json", []) or [])
+
+
 def load_accuracy() -> dict | None:
     return load_json("accuracy.json")
 
