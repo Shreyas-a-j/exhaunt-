@@ -7,6 +7,7 @@ science.
 from __future__ import annotations
 
 import json
+from contextvars import ContextVar
 from pathlib import Path
 
 import numpy as np
@@ -14,15 +15,42 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 RESULTS_DIR = ROOT / "results"
 STUB_DIR = ROOT / "fixtures" / "stub_results"
+_RUN_SUBDIR = ContextVar("starforge_saved_run", default="")
 
 
 def results_dir() -> Path:
     """Real results when they exist, otherwise the committed dashboard fixture."""
-    if any((RESULTS_DIR / name).exists() for name in
+    root = RESULTS_DIR / _RUN_SUBDIR.get()
+    if _RUN_SUBDIR.get():
+        return root
+    if any((root / name).exists() for name in
            ("candidates.json", "accuracy.json", "pair_summary.json", "detector_comparison.json")):
-        return RESULTS_DIR
+        return root
     return STUB_DIR
 
+
+
+def available_runs():
+    """Offer only saved result directories, without starting either detector."""
+    runs = {"Primary run": ""}
+    manifest = RESULTS_DIR / "run_manifest.json"
+    try:
+        detector = json.loads(manifest.read_text()).get("detector_requested")
+        if detector == "tls_gp":
+            runs = {"TLS + GP": ""}
+        elif detector == "bls":
+            runs = {"Standard BLS · primary": ""}
+    except (OSError, ValueError, TypeError):
+        pass
+    if (RESULTS_DIR / "bls/candidates.json").exists():
+        runs["Standard BLS"] = "bls"
+    return runs
+
+
+def select_run(subdir):
+    if subdir not in ("", "bls"):
+        raise ValueError("unknown saved run")
+    _RUN_SUBDIR.set(subdir)
 
 def is_stub() -> bool:
     return results_dir() == STUB_DIR
@@ -52,7 +80,10 @@ def load_accuracy() -> dict | None:
 
 
 def load_detector_comparison() -> dict | None:
-    return load_json("detector_comparison.json")
+    try:
+        return json.loads((RESULTS_DIR / "detector_comparison.json").read_text())
+    except (OSError, ValueError):
+        return None
 
 
 def load_pair_summary() -> dict | None:

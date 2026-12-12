@@ -310,6 +310,8 @@ def _comparison_table(comparison):
     for label, key in [("Known planets recovered", "recall"),
                        ("Exact-period planets recovered", "exact_recovery"),
                        ("Harmonic-only planets recovered", "harmonic_recovery"),
+                       ("Eclipsing binaries rejected · higher is better", "eb_rejected"),
+                       ("Observed quiet-star alarms · lower is better", "quiet_false_alarm"),
                        ("Injected signals recovered · period", "recovered_at_1pct_fap"),
                        ("Injected signals recovered · period + phase", "aligned_recovered_at_1pct_fap"),
                        ("Held-out noise false alarms · lower is better", "held_out_false_alarm")]:
@@ -412,6 +414,14 @@ def main():
     st.markdown(f"<style>{(Path(__file__).with_name('style.css')).read_text()}</style>", unsafe_allow_html=True)
     st.sidebar.markdown("## StarForge")
     st.sidebar.caption("EXOPLANET SIGNAL EXPLORER")
+    runs = da.available_runs()
+    selected_run = st.sidebar.selectbox("Saved run", list(runs)) if len(runs) > 1 else next(iter(runs))
+    subdir = runs[selected_run]
+    if st.session_state.get("_selected_run", subdir) != subdir:
+        st.session_state["view"] = "Leaderboard"
+        st.session_state.pop("selected_rank", None)
+    st.session_state["_selected_run"] = subdir
+    da.select_run(subdir)
     page = st.sidebar.radio("Workspace", ["Leaderboard", "Candidate quick check", "Accuracy", "Compare detectors", "Case study"], key="view")
     st.sidebar.caption({"Leaderboard": "Start here: browse the saved signals.",
                         "Candidate quick check": "Follow one signal through every preparation step.",

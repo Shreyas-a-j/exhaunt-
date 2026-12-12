@@ -40,3 +40,9 @@ paired injection outcomes, recovery intervals, held-out false alarms and measure
 warm runtime for TLS + GP and standard BLS. Until the comparison finishes, the
 page explains that no completed artifact is available. It never runs either
 search. Downloading the saved JSON includes the protocol and input hashes.
+
+When `results/bls/candidates.json` is saved alongside the primary run, a **Saved
+run** selector lets you inspect either detector's candidates and validation.
+Changing the run resets candidate selection. The comparison page remains shared,
+and includes binary rejection and observed quiet-star alarms alongside recovery,
+held-out noise alarms and runtime.
