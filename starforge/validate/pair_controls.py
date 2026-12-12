@@ -69,7 +69,8 @@ def _control_row(task: dict) -> dict | None:
         from .inject import inject_pair
 
         spec = dict(task["spec"])
-        lc = load_star(task["star_id"], task["mission"], cache_dir=task["cache_dir"])
+        lc = load_star(task["star_id"], task["mission"], cache_dir=task["cache_dir"],
+                       offline=bool(spec.get('offline', False)), author=spec.get('author'))
         anchor = float(np.min(lc.time))
         spec["t01"] += anchor
         spec["t02"] += anchor

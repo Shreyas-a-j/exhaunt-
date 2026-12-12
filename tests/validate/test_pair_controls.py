@@ -85,3 +85,18 @@ def test_control_epochs_are_anchored_to_observed_time(fixture_loader, monkeypatc
     specs = make_pair_specs(1, 1, .0048, 9.4883, .15, .14, .002, .0015, seed=3)
     table = run_pair_controls(['A'], 'k2', specs, pair_fn)
     assert len(table) == len(seen) == 2
+
+
+def test_worker_task_carries_offline_and_author_policy(fixture_loader, monkeypatch):
+    from starforge.data import loader
+    seen = []
+
+    def load(*args, **kwargs):
+        seen.append(kwargs)
+        return fixture_loader(*args, **kwargs)
+
+    monkeypatch.setattr(loader, 'load_star', load)
+    specs = make_pair_specs(1, 0, .0048, 9.48, .15, .14, .002, .0015, seed=0)
+    specs[0].update(offline=True, author='EVEREST')
+    assert len(run_pair_controls(['A'], 'k2', specs, _pair_fn)) == 1
+    assert seen[0]['offline'] is True and seen[0]['author'] == 'EVEREST'
