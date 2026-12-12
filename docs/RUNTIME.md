@@ -7,6 +7,7 @@ offline or used the network.
 | Date | Machine | Mission | Detector | Stars | Points/star | Seconds/star (median) | Total wall clock | Command / notes |
 |---|---|---|---|---|---|---|---|---|
 |  |  | kepler | `tls` | 5 | 3500 (fixture) | 0.0 (stub) | 0.03 s | scaffold smoke run, **not scientific** |
+| 2026-12-12 | Shreyas laptop (Linux, Python 3.14.4) | kepler | `tls` (stub detector) | 5 | 3500 (fixture) | 0.007 s | 0.18 s | `python3.14 -m venv /tmp/sf-venv && /usr/bin/time -f "wall %e s" /tmp/sf-venv/bin/python run_pipeline.py --stars configs/smoke.txt --mission kepler --offline` — stub detector, **not scientific** |
 
 ## How to measure
 

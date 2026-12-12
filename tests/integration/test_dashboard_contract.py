@@ -1,6 +1,13 @@
 import numpy as np
+import pytest
 
 from dashboard import data_access as da
+
+
+@pytest.fixture(autouse=True)
+def _force_stub_results(monkeypatch, tmp_path):
+    """These tests describe the committed fixtures, not a local results/ run."""
+    monkeypatch.setattr(da, "RESULTS_DIR", tmp_path / "no-results")
 
 
 def test_stub_results_load_and_cover_every_tier():
