@@ -107,6 +107,7 @@ the finite null sample. It is not the probability that a planet exists. Quiet
 catalogue stars can contain unknown signals. Read the actual counts and
 intervals in the dashboard and [comparison protocol](docs/DETECTOR_COMPARISON.md).
 Exact commands and generation records are in [RUNTIME.md](docs/RUNTIME.md).
+Observed-source counts, simulation counts and storage are explained in [DATA.md](docs/DATA.md).
 
 ## Generate real results
 
@@ -123,12 +124,12 @@ separate from the dashboard's run buttons:
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python -m starforge.validate.run_validation \
   --offline --n-planets 5 --n-eb 2 --n-quiet 2 --n-null 2000 \
   --null-mode gp_parametric --max-points 5000 --detector tls_gp \
-  --seed 0 --n-jobs 4 --out results
+  --seed 0 --null-trial-offset 48 --n-jobs 4 --out results
 
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python -m starforge.validate.run_validation \
   --offline --n-planets 5 --n-eb 2 --n-quiet 2 --n-null 2000 \
   --null-mode gp_parametric --max-points 5000 --detector bls \
-  --seed 0 --n-jobs 4 --out results/bls
+  --seed 0 --null-trial-offset 48 --n-jobs 4 --out results/bls
 ```
 
 Then use the dashboard buttons, or run the same pipelines directly:

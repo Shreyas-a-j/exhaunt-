@@ -24,6 +24,16 @@ coarse historical BLS run as a competitive baseline. Both methods search the
 same period interval and up to three masked signals. The BLS branch includes the
 planned Wotan protection/refit pass; its nulls execute that same pipeline.
 
+BLS v2 inflates quoted errors by a robust residual-noise scale, preserving their
+relative weights and never shrinking them: `max(1, 1.4826 * MAD((flux_flat -
+median(flux_flat)) / quoted_error))`. This is re-estimated in each masked pass.
+Both saved depth SNR and the first-pass SNR spectrum use those scaled errors.
+Correlated noise is still assessed with empirical controls; SNR is not assigned
+a Gaussian false-alarm probability. BLS's spectrum-normalised SDE-like value
+remains a separate diagnostic. TLS continues to calibrate its own SDE. The legacy
+`--sde-min` option sets the BLS depth-SNR extraction cut or the TLS SDE cut;
+neither extraction cut replaces the fixed 1% empirical-FAP acceptance rule.
+
 ## Prespecified comparison
 
 `configs/detector_comparison.json` specifies the experiment before detection:
@@ -31,13 +41,17 @@ planned Wotan protection/refit pass; its nulls execute that same pipeline.
 - Five known planet targets, two eclipsing binary false positives and two quiet
   catalogue targets from the committed seed list, with seed 0.
 - At most the first 5,000 screened measurements per source; each method receives
-  identical time/flux/error arrays. This is a bounded run, not the full Kepler
+  identical archived input time/flux/error arrays before branch-specific processing. This is a bounded run, not the full Kepler
   mission for each source.
 - Identical lower period bound 0.5 days and upper bound min(40, span/3), cleaning
   settings and three-signal limit.
 - 2,000 conditional GP-noise streams per detector: 1,000 calibration and 1,000
   disjoint held-out streams. The two methods search the same simulated arrays,
   reconstructed from recorded noise parameters, source hashes and unique seeds.
+  Final trial IDs are 48–2047, master seed 0; development-pilot IDs 0–47 are
+  excluded from both methods. Forward-only checkpoint migration preserves
+  identical retained outcomes and generates replacement streams. Its ancestry,
+  excluded IDs and previous checkpoint hash are recorded.
 - 72 injected cases: periods 1/5/10 days, peak depths 200/500/1,000/3,000 ppm,
   two duration factors and three seeded epochs per cell, alternating the two
   recorded quiet-star backgrounds. Every case is retained. The transit injector
@@ -80,11 +94,11 @@ Install requirements, download the seed curves as in README.md, then run:
 python -m starforge.validate.run_validation --offline \
   --n-planets 5 --n-eb 2 --n-quiet 2 --n-null 2000 \
   --null-mode gp_parametric --max-points 5000 --detector tls_gp \
-  --seed 0 --n-jobs 4 --out results
+  --seed 0 --null-trial-offset 48 --n-jobs 4 --out results
 python -m starforge.validate.run_validation --offline \
   --n-planets 5 --n-eb 2 --n-quiet 2 --n-null 2000 \
   --null-mode gp_parametric --max-points 5000 --detector bls \
-  --seed 0 --n-jobs 8 --out results/bls
+  --seed 0 --null-trial-offset 48 --n-jobs 8 --out results/bls
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
   python -m starforge.rank.benchmark --phase all
 ```
@@ -119,22 +133,10 @@ kept separately in `docs/ARCHIVE_H12.md` and must not be compared as if the inpu
 and search grids were the same.
 
 
-## Historical measured result (BLS v1)
+## Superseded BLS v1 result
 
-The following numbers used the superseded whole-spectrum SDE-like BLS score.
-They describe acceptance at the calibrated threshold; BLS found all five known
-planet periods before that gate. They are not measurements of BLS v2.
-
-The historical comparison is in `results/detector_comparison.md` and
-`results/detector_comparison.json`. On the recorded grid:
-
-- TLS + GP recovered 64/72 phase-aligned injected signals at 1% empirical FAP;
-  standard BLS recovered 0/72.
-- TLS + GP recovered 5/5 known planets; standard BLS recovered 0/5.
-- Held-out false alarms were 7/1,000 for TLS + GP and 18/1,000 for standard BLS.
-- Median warm end-to-end runtime was 4.312 s per star for TLS + GP and 7.732 s
-  for standard BLS.
-- The paired exact McNemar p-value was 1.0842e-19.
-
-This is a conditional result on two quiet-star backgrounds and a fixed injection
-grid. It does not establish universal superiority.
+The earlier 0/5 and 0/72 BLS acceptance results used the previous
+likelihood/SDE-like statistic. They are archived in `docs/ARCHIVE_BLS_V1.md` and
+do not describe the current method. Current measured counts and timings belong
+in `results/detector_comparison.json` and `docs/RUNTIME.md` after the full paired
+experiment completes. Raw SDE values are never evidence of detector superiority.
