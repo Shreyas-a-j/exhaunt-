@@ -91,7 +91,7 @@ def test_cli_writes_accuracy_and_null_outputs_offline(tmp_path, fixture_loader):
 
     null_table = pd.read_parquet(out / "null_table.parquet")
     assert list(null_table.columns) == ["star_id", "mode", "sde_top", "period_top",
-                                        "n_candidates", "detector"]
+                                        "n_candidates", "detector", "statistic_top", "statistic_name"]
     assert len(null_table) <= 2
 
     recovery = pd.read_parquet(out / "injection_recovery.parquet")

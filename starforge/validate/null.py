@@ -2,8 +2,9 @@
 
 ``invert_flux`` flips real dips into bumps; a detector that finds transits in the
 inverted curve is measuring noise, not planets. ``build_null_table`` runs the
-pipeline on those curves and keeps the highest-SDE candidate (SDE = 0 when the
-pipeline returns none).
+pipeline on those curves and keeps the highest detector-statistic candidate (zero when the
+pipeline returns none). The six legacy columns remain first; statistic_top and
+statistic_name explicitly identify the calibrated quantity.
 """
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ import logging
 import numpy as np
 
 from ..contracts import LightCurve
+from ..detect.search import detection_statistic, statistic_name
 
 LOG = logging.getLogger(__name__)
 NULL_COLUMNS = ["star_id", "mode", "sde_top", "period_top", "n_candidates", "detector"]
@@ -32,8 +34,8 @@ def _best_candidate(result):
     candidates = list(getattr(result, "candidates", []) or [])
     if not candidates:
         return None
-    finite = [candidate for candidate in candidates if np.isfinite(candidate.sde)]
-    return max(finite, key=lambda candidate: float(candidate.sde)) if finite else None
+    finite = [candidate for candidate in candidates if np.isfinite(detection_statistic(candidate))]
+    return max(finite, key=detection_statistic) if finite else None
 
 
 def _null_row(task: dict) -> dict | None:
@@ -49,10 +51,11 @@ def _null_row(task: dict) -> dict | None:
         result = task["pipeline_fn"](lc)
         best = _best_candidate(result)
         passes = getattr(getattr(result, "search", None), "meta", {}).get("passes", [])
-        finite_passes = [p for p in passes if np.isfinite(p.get("sde", np.nan))]
-        peak = max(finite_passes, key=lambda p: p["sde"]) if finite_passes else None
         detector = str(getattr(getattr(result, "search", None), "detector_used", "")
                        or (best.detector if best is not None else ""))
+        key = 'statistic' if detector == 'bls' else 'sde'
+        finite_passes = [p for p in passes if np.isfinite(p.get(key, np.nan))]
+        peak = max(finite_passes, key=lambda p: p[key]) if finite_passes else None
         return {
             "star_id": task["star_id"],
             "mode": mode,
@@ -60,6 +63,8 @@ def _null_row(task: dict) -> dict | None:
             "period_top": float(peak["period"]) if peak else (float(best.period) if best is not None else float("nan")),
             "n_candidates": len(list(getattr(result, "candidates", []) or [])),
             "detector": detector,
+            "statistic_top": float(peak[key]) if peak else (detection_statistic(best) if best is not None else 0.),
+            "statistic_name": statistic_name(detector),
         }
     except Exception as exc:  # noqa: BLE001 - one failed star must not stop the table
         LOG.warning("null run failed for %s (%s): %s",
@@ -83,4 +88,4 @@ def build_null_table(star_ids, mission, pipeline_fn, mode="inverted",
         rows = Parallel(n_jobs=int(n_jobs))(
             delayed(_null_row)(task) for task in tasks)
     rows = [row for row in rows if row is not None]
-    return pd.DataFrame(rows, columns=NULL_COLUMNS)
+    return pd.DataFrame(rows, columns= [*NULL_COLUMNS, 'statistic_top', 'statistic_name'])

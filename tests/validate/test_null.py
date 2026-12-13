@@ -47,7 +47,7 @@ def test_invert_flux_flips_about_one_without_touching_time_or_errors(
 def test_null_table_has_the_frozen_columns_and_keeps_the_top_sde(fixture_loader):
     table = build_null_table(["A", "B"], "kepler", _pipeline, n_jobs=1)
     assert list(table.columns) == ["star_id", "mode", "sde_top", "period_top",
-                                   "n_candidates", "detector"]
+                                   "n_candidates", "detector", "statistic_top", "statistic_name"]
     assert len(table) == 2
     assert set(table["mode"]) == {"inverted"}
     assert set(table["sde_top"]) == {8.5}
@@ -75,7 +75,7 @@ def test_null_table_skips_failed_stars_and_unknown_modes(fixture_loader):
     table = build_null_table(["A"], "kepler", _pipeline, mode="bogus", n_jobs=1)
     assert table.empty
     assert list(table.columns) == ["star_id", "mode", "sde_top", "period_top",
-                                   "n_candidates", "detector"]
+                                   "n_candidates", "detector", "statistic_top", "statistic_name"]
 
 
 

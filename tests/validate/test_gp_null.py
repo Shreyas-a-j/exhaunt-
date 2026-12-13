@@ -74,3 +74,45 @@ def test_simulated_covariance_matches_upstream_tls_state_space():
     model=gp_null._noise_process(time,errors,parameters)
     lower=model.dot_tril(np.eye(len(time)))
     np.testing.assert_allclose(lower@lower.T,dense,rtol=1e-10,atol=1e-14)
+
+
+def test_bls_null_calibrates_uncensored_snr_not_diagnostic_sde(monkeypatch):
+    lc=LightCurve('quiet','kepler',np.arange(20.),np.ones(20),np.ones(20)*.01)
+    model=SimpleNamespace(dot_tril=lambda z:.01*z)
+    monkeypatch.setattr(gp_null,'_source_model',lambda *a:(lc,{},model))
+    def pipeline(data):
+        return SimpleNamespace(candidates=[],search=SimpleNamespace(detector_used='bls',
+            meta={'detector_version':'test','passes':[
+                dict(sde=100.,statistic=4.,period=5.),
+                dict(sde=2.,statistic=8.,period=3.)]}))
+    row=gp_null._gp_null_row('quiet','kepler',0,42,'cache',True,'{"detector":"bls"}',pipeline)
+    assert row['statistic_top']==8. and row['sde_top']==2.
+    assert row['period_top']==3. and row['statistic_name']=='bls_residual_scaled_depth_snr'
+
+
+def test_pilot_exclusion_retains_identical_trials_and_generates_replacements(tmp_path,monkeypatch):
+    from starforge.data import loader
+    lc=LightCurve('quiet','kepler',np.arange(20.),np.ones(20),np.ones(20)*.01)
+    monkeypatch.setattr(loader,'load_star',lambda *a,**kw:lc)
+    calls=[]
+    def row(star,mission,trial_id,seed,*args):
+        calls.append(trial_id)
+        return dict(trial_id=trial_id,seed=f'{seed}:{trial_id}',sde_top=float(trial_id),
+                    statistic_top=float(trial_id),statistic_name='tls_sde',
+                    split='calibration' if trial_id%2==0 else 'test')
+    monkeypatch.setattr(gp_null,'_gp_null_row',row)
+    path=tmp_path/'null.parquet';cfg=Config(detector='tls_gp')
+    old=gp_null.build_gp_null_table(['quiet'],'kepler',None,cfg,n_trials=4,checkpoint=path)
+    final=gp_null.build_gp_null_table(['quiet'],'kepler',None,cfg,n_trials=4,
+                                    checkpoint=path,trial_offset=2)
+    assert calls==[0,1,2,3,4,5]
+    assert final.trial_id.tolist()==[2,3,4,5]
+    assert final.statistic_top.tolist()==[2.,3.,4.,5.]
+    assert final.attrs['experiment']['trial_offset']==2
+    note=final.attrs['resume_migration']
+    assert note['excluded_trial_ids']==[0,1] and note['retained_trials']==2
+    assert len(note['previous_checkpoint_sha256'])==64
+    with pytest.raises(ValueError,match='checkpoint'):
+        gp_null.build_gp_null_table(['quiet'],'kepler',None,cfg,n_trials=4,checkpoint=path)
+    with pytest.raises(ValueError,match='nonnegative offset'):
+        gp_null.build_gp_null_table(['quiet'],'kepler',None,cfg,n_trials=4,trial_offset=-1)
