@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 import shutil
 import subprocess
@@ -75,11 +76,14 @@ def publish(root, detector, out, manifest, null):
         old = json.loads(previous.read_text())
         old_hashes = {s['star_id']:s.get('data_sha256') for s in old.get('stars',[])}
         new_hashes = {s['star_id']:s.get('data_sha256') for s in manifest['stars']}
-        if old.get('config') == manifest['config'] and old_hashes == new_hashes:
+        same_calibration = (manifest.get('null_file_sha256')
+                            and old.get('null_file_sha256') == manifest['null_file_sha256'])
+        if old.get('config') == manifest['config'] and old_hashes == new_hashes and same_calibration:
             for name in ['accuracy.json','injection_recovery.parquet','null_stress.parquet']:
                 if (prior/name).exists():
                     shutil.copy2(prior/name, out/name)
-    shutil.copy2(null, out/'null_table.parquet')
+    if null.resolve() != (out/'null_table.parquet').resolve():
+        shutil.copy2(null, out/'null_table.parquet')
     index = root/'results/run_index.json'
     data = json.loads(index.read_text()) if index.exists() else {}
     data[detector] = str(out.relative_to(root/'results'))
@@ -104,10 +108,15 @@ class PipelineJobs:
             identity = uuid.uuid4().hex[:12]
             out = self.root/'results/runs'/f'{detector}_{identity}'
             out.mkdir(parents=True)
+            # A calibration checkpoint may grow during this run. Every star and
+            # the published histogram must use exactly one immutable snapshot.
+            frozen_null = out/'null_table.parquet'
+            frozen_null.write_bytes(null.read_bytes())
             state = dict(id=identity, detector=detector, status='running', started=time.time(),
-                         points=cfg.max_points, stars=len(stars), output=str(out))
+                         points=cfg.max_points, stars=len(stars), output=str(out),
+                         calibration_sha256=hashlib.sha256(frozen_null.read_bytes()).hexdigest())
             self.state = state
-            self.future = self.pool.submit(self._run, state, cfg, null, stars)
+            self.future = self.pool.submit(self._run, state, cfg, frozen_null, stars)
             return dict(state)
 
     def _run(self, state, cfg, null, stars):
@@ -129,6 +138,8 @@ class PipelineJobs:
                 if result.returncode:
                     raise ValueError(f'Pipeline exited with code {result.returncode}. See the run log.')
                 manifest = validate_output(out,state['detector'],stars,cfg)
+                if manifest.get('null_file_sha256') != state['calibration_sha256']:
+                    raise ValueError('The run did not use its frozen calibration. Previous results were preserved.')
                 publish(self.root,state['detector'],out,manifest,null)
             update = dict(status='completed', candidates=manifest['n_candidates'])
         except subprocess.TimeoutExpired:
