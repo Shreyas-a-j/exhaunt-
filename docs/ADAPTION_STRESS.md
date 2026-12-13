@@ -29,9 +29,34 @@ Input hashes matched for all five pairs. That gate checks execution and data
 integrity; it does not require every injected planet to survive vetting.
 
 The canary and the 45-scenario follow-up were each quoted at 1 credit, for a total
-of 2 quoted/reserved credits. The follow-up remains gated on the canary and does
-not start a model-training job. Results are recorded in the local execution
-receipts described below.
+of 2 quoted/reserved credits. The follow-up was submitted only after the canary
+passed. No model-training job was requested.
+
+## Status when the owner stopped the test
+
+The local controller and its child processes were stopped at the owner's request.
+The 45-scenario provider job last reported `running`; it had returned no scenarios,
+and none of those 45 cases was tested locally. Stopping the local controller does
+not cancel that already-submitted provider job. No further generation requests
+will be submitted by the stopped controller. The wider test is incomplete.
+
+Completed evidence consists of ten locally authored seeds and five distinct
+Adaption-generated settings, each searched by both detectors: 30 recorded case
+outputs, zero crashes, no detector fallbacks, and matching paired input hashes.
+
+| Completed sample | TLS + GP | BLS |
+|---|---:|---:|
+| Local seeds: aligned planets detected | 6/6 | 5/6 |
+| Local seeds: aligned planets surviving vetting | 5/6 | 3/6 |
+| API canary: aligned planets detected | 2/2 | 1/2 |
+| API canary: aligned planets surviving vetting | 1/2 | 1/2 |
+
+Each sample also included two binary scenarios; matching binary signals were
+flagged by both methods. The local seeds included two no-signal/isolated-event
+controls: TLS + GP returned no vetted candidate in either, while BLS returned one
+in the no-signal case. The API canary's isolated-event control returned no vetted
+candidate with either method. These are tiny, uncalibrated synthetic samples;
+their counts are not a survey accuracy estimate.
 
 ## Interpretation
 
