@@ -33,10 +33,10 @@ def test_publication_keeps_previous_files_and_does_not_reuse_stale_accuracy(tmp_
     results=tmp_path/'results';out=results/'runs/bls_test';out.mkdir(parents=True)
     prior=results/'bls';prior.mkdir()
     cfg=asdict(Config(detector='bls',max_points=5000))
-    old=dict(config=cfg,stars=[dict(star_id='A',data_sha256='old')])
+    old=dict(config=cfg,null_file_sha256='same-calibration',stars=[dict(star_id='A',data_sha256='old')])
     (prior/'run_manifest.json').write_text(json.dumps(old));(prior/'accuracy.json').write_text('{"old":true}')
     null=prior/'null_table.parquet';null.write_text('fixture')
-    new=dict(config=cfg,stars=[dict(star_id='A',data_sha256='new')])
+    new=dict(config=cfg,null_file_sha256='same-calibration',stars=[dict(star_id='A',data_sha256='new')])
     jobs.publish(tmp_path,'bls',out,new,null)
     assert not (out/'accuracy.json').exists()
     assert json.loads((results/'run_index.json').read_text())=={'bls':'runs/bls_test'}
@@ -89,3 +89,41 @@ def test_pair_audit_remains_shared_after_publishing_a_detector_run(tmp_path,monk
         assert da.load_pair_summary() is None
     finally:
         da.select_run('')
+
+
+def test_running_checkpoint_cannot_change_a_jobs_calibration(tmp_path,monkeypatch):
+    import hashlib
+    cfg=Config(detector='bls',max_points=5000)
+    null=tmp_path/'growing.parquet';null.write_bytes(b'original-checkpoint')
+    expected=hashlib.sha256(null.read_bytes()).hexdigest()
+    monkeypatch.setattr(jobs,'prepare',lambda *_:(cfg,null,['A']))
+    def run(args,**kwargs):
+        used=Path(args[args.index('--null')+1])
+        assert used != null and used.read_bytes()==b'original-checkpoint'
+        null.write_bytes(b'newer-checkpoint')
+        return type('Result',(),{'returncode':0})()
+    monkeypatch.setattr(jobs.subprocess,'run',run)
+    monkeypatch.setattr(jobs,'validate_output',lambda *_:dict(config=asdict(cfg),
+        stars=[dict(star_id='A',data_sha256='source')],n_candidates=1,null_file_sha256=expected))
+    manager=jobs.PipelineJobs(tmp_path)
+    manager.start('bls');manager.future.result(timeout=10)
+    state=manager.snapshot()
+    assert state['status']=='completed'
+    out=Path(state['output'])
+    assert (out/'null_table.parquet').read_bytes()==b'original-checkpoint'
+    assert null.read_bytes()==b'newer-checkpoint'
+    assert state['calibration_sha256']==expected
+    manager.pool.shutdown()
+
+
+def test_accuracy_is_not_reused_after_calibration_changes(tmp_path):
+    results=tmp_path/'results';prior=results/'bls';prior.mkdir(parents=True)
+    out=results/'runs/new';out.mkdir(parents=True)
+    cfg=asdict(Config(detector='bls',max_points=5000))
+    old=dict(config=cfg,null_file_sha256='old',stars=[dict(star_id='A',data_sha256='same')])
+    (prior/'run_manifest.json').write_text(json.dumps(old))
+    (prior/'accuracy.json').write_text('{"obsolete":true}')
+    null=out/'null_table.parquet';null.write_bytes(b'new')
+    jobs.publish(tmp_path,'bls',out,{**old,'null_file_sha256':'new'},null)
+    assert not (out/'accuracy.json').exists()
+    assert null.read_bytes()==b'new'
