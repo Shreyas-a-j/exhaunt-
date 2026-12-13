@@ -176,13 +176,17 @@ Generated science data and credentials are ignored by Git. Missing optional
 artifacts produce information messages, never fixture measurements mixed into a
 real run.
 
-## Local Adaption environment
+## Optional Adaption stress testing
 
-The Adaption API stress test is deferred. Prepare the local environment without
-putting a key in source code or chat:
+Adaption proposes synthetic scenario parameters for a separate robustness test.
+The local pipeline builds the light curves and measures outcomes with fixed rules;
+Adaption never classifies candidates or determines their rankings. See
+[the stress-test method and results](docs/ADAPTION_STRESS.md).
+
+Prepare the environment without putting a key in source code or chat:
 
 ```bash
-cp configs/adaption.env.example .env
+if [ ! -f .env ]; then cp configs/adaption.env.example .env; fi
 chmod 600 .env
 # Edit .env locally to set ADAPTION_API_KEY, then load it:
 set -a
@@ -191,9 +195,9 @@ set +a
 ```
 
 `.env` is ignored by Git. Starting the dashboard does not read this key or call
-Adaption. No API credits are consumed by the product. Provider-based scenario
-expansion can be run separately when you are ready; generated scenarios must not
-make scientific classifications or replace measured pipeline outcomes.
+Adaption. Only an explicitly launched external scenario-generation job uses API
+credits. Estimate each job first and cap the total before submitting it. The
+ordinary dashboard and both scientific pipelines work without this service.
 
 ## Verify the checkout
 
