@@ -1,11 +1,12 @@
-# Measured TLS + GP delivery
+# Measured Exhaunt delivery
 
-This run replaces the historical H12 calibration. The old record is retained in
-`docs/ARCHIVE_H12.md`; its nine null searches did not resolve a 1% operating point.
-Current reproduction and comparison definitions are in
-`docs/DETECTOR_COMPARISON.md` and `configs/detector_comparison.json`.
+The current comparison uses residual-scaled BLS depth SNR and native TLS + GP SDE,
+each with its own matched calibration. Historical likelihood/SDE BLS results are
+in `docs/ARCHIVE_BLS_V1.md`; the older nine-null H12 record is in
+`docs/ARCHIVE_H12.md`. Neither is the current BLS acceptance result.
 
 ## Environment and inputs
+
 
 The local run uses `/tmp/starforge-tls2-venv/bin/python`, Python 3.14.4, and the
 existing dependency list with TLS replaced by the explicitly pinned upstream
@@ -25,103 +26,88 @@ limit for observed targets, conditional simulations and injections. This is a
 bounded dataset, not a full-mission Kepler benchmark. K2 EPIC 212700926 has 2,933
 screened points, so its 5,000-point limit keeps the full available curve.
 
-## Completed GP validation
+## Current measured comparison
+
+| Measure | TLS + GP | BLS v2 |
+|---|---:|---:|
+| Known-planet periods found before acceptance | 5/5 (95% CI 0.478–1.000) | 5/5 (95% CI 0.478–1.000) |
+| Known-planet periods passing the 1% FAP gate | 5/5 (95% CI 0.478–1.000) | 5/5 (95% CI 0.478–1.000) |
+| Exact-period known-planet recovery | 5/5 (95% CI 0.478–1.000) | 5/5 (95% CI 0.478–1.000) |
+| Harmonic-only known-planet recovery | 0/5 (95% CI 0.000–0.522) | 0/5 (95% CI 0.000–0.522) |
+| Phase-aligned injections passing 1% FAP | 64/72 (95% CI 0.793–0.951) | 15/72 (95% CI 0.122–0.320) |
+| Held-out simulated noise alarms | 8/1000 (95% CI 0.003–0.016) | 6/1000 (95% CI 0.002–0.013) |
+| Eclipsing binaries rejected | 1/2 (95% CI 0.013–0.987) | 1/2 (95% CI 0.013–0.987) |
+| Observed quiet-star alarms | 1/2 (95% CI 0.013–0.987) | 0/2 (95% CI 0.000–0.842) |
+
+The thresholds are **10.579891237591522** on TLS SDE and
+**52.45162770330171** on BLS residual-scaled depth SNR. Their
+numeric sizes are not comparable. The requested FAP remains 1%; it was not
+relaxed to accept the reference planets. BLS found their periods in the old run
+as well; its corrected calibration now lets all five pass the acceptance gate.
+
+The nominal two-sided exact paired McNemar p-value is **3.55271e-15**:
+both methods recover 15 phase-aligned cases, GP only 49,
+BLS only 0, and neither 8.
+This is conditional evidence on a fixed grid and two repeated backgrounds,
+not a population-level detector-superiority claim. Both observed quiet-star
+fractions and binary rejection use only two examples; read their wide intervals.
+Recovery checks the period and false-alarm gate; it does not certify that every
+fixed vetting flag agrees with the catalogue.
+
+Each method uses **1,000 calibration and 1,000 test trials**. Final trial IDs
+are **48–2047**, master seed 0. Development-pilot IDs 0–47 are excluded. The BLS
+resume retained 1,952 identical computed trials and generated 48 replacements.
+Checkpoint ancestry, excluded IDs and the previous checkpoint SHA256 are saved.
+The same underlying simulated arrays, source hashes and noise parameters are
+checked across methods before reporting.
+
+## Matched warm runtime
+
+The median warm end-to-end runtime is **5.343 s per star for TLS + GP** and
+**15.704 s for BLS v2**, on this machine and bounded dataset. Each method has
+three repeats per star, with one worker and one BLAS thread; detector order
+alternates after warm-ups. These are 5,000-point measurements, not measured
+65,000-point runtimes. Source-level scientific configurations remain matched.
+
+## Commands and generation records
 
 ```bash
 python -m starforge.validate.run_validation --offline \
   --n-planets 5 --n-eb 2 --n-quiet 2 --n-null 2000 \
   --null-mode gp_parametric --max-points 5000 --detector tls_gp \
-  --seed 0 --n-jobs 4 --out results
-```
-
-The completed generation took **2827.755375998 s** while other jobs also ran.
-The final-source replay resumed all 2,000 completed streams and added the observed
-stress checks, updated provenance and injection fields in **269.69451518400456 s**.
-These wall times are generation records, not a fair speed comparison with BLS.
-Exact commands, exit codes and output are in `results/handbook_validation.log`,
-`handbook_validation_status.json` and `handbook_validation_final_replay.log`.
-
-There are **1,000 calibration and 1,000 held-out** streams. The threshold is
-**10.601835656269895** on this GP statistic. At the requested 1% operating point:
-
-- Known-planet recovery and exact-period recovery: **5/5**, 95% binomial interval
-  **[0.4781762498950185, 1]**. Harmonic-only recovery: **0/5**.
-- Held-out simulated noise alarms: **7/1,000**, interval
-  **[0.002818858759620524, 0.014369194978918632]**.
-- Observed quiet-star alarms: **1/2**; eclipsing binaries rejected: **1/2**.
-  Each of these small-sample fractions has interval
-  **[0.01257911709342505, 0.9874208829065749]**.
-
-The conditional noise generator uses the upstream three undamped-period SHO
-components, measurement errors and fitted jitter. An independent dense-state
-covariance check caught an earlier incorrect RotationTerm period mapping. Those
-incomplete attempts were invalidated and archived before generating the final
-streams from zero; their rows are not included in this calibration.
-
-Distinct seeds provide distinct streams conditional on two fitted quiet-star
-noise models. They are not 2,000 independent observed stars. The quiet stars also
-serve as development evaluation/injection backgrounds. Real inverted and quiet
-curves are reported separately as stress checks; they do not select the threshold.
-
-## Calibrated primary results
-
-```bash
-python run_pipeline.py --stars configs/validation_smoke.txt --mission kepler \
-  --detector tls_gp --max-points 5000 --offline \
-  --null results/null_table.parquet --out results
-```
-
-This run completed in **95.59576527099853 s**, with **20 primary candidates**,
-**9 star files**, no failures and **1,000 matching calibration rows per star**.
-All primary signals have at least three observed events; the separate few-event
-file is present and empty in this run. The manifest records configuration, raw
-input hashes, detector/source version, time coordinates and actual cleaning
-settings. Candidate confidence is one minus empirical FAP; it is not planet
-probability. The fixed vetting flags can mark a recovered known planet as a
-likely false positive, so recovery is not a validation of every tier assignment.
-
-## Completed BLS validation
-
-```bash
+  --seed 0 --null-trial-offset 48 --n-jobs 4 --out results
 python -m starforge.validate.run_validation --offline \
   --n-planets 5 --n-eb 2 --n-quiet 2 --n-null 2000 \
   --null-mode gp_parametric --max-points 5000 --detector bls \
-  --seed 0 --n-jobs 12 --out results/bls
+  --seed 0 --null-trial-offset 48 --n-jobs 8 --out results/bls
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+  python -m starforge.rank.benchmark --phase all
 ```
 
-The completed generation took **2086.8828007300035 s**. There are **1,000 calibration
-and 1,000 held-out** streams. The threshold is **50.36389512042082** on this BLS
-statistic. At the requested 1% operating point:
+The completed final BLS resume/validation exited 0 in **985.090 s**; its command
+and output are in `results/bls/final_validation.log` and status JSON. GP
+validation replay against its complete pilot-excluded table exited 0 in
+**172.929 s** (`results/gp_final_validation.log`). BLS blinded extraction saved
+all 72 cases and nine observed targets, exiting 0 in **2443.536 s**
+(`results/bls_extraction.log`). The GP extraction was reused only after exact
+scientific-source fingerprint/configuration checks; all 72 cases are retained.
+These generation records include concurrent load and are not a speed comparison.
 
-- Known-planet recovery and exact-period recovery: **0/5**, 95% binomial interval
-  **[0.0, 0.5218237501049814]**. Harmonic-only recovery: **0/5**.
-- Held-out simulated noise alarms: **18/1,000**, interval
-  **[0.010701947929414703, 0.028299041249019177]**.
-- Observed quiet-star alarms: **0/2**; eclipsing binaries rejected: **2/2**.
+The matched warm runtime table and distribution are in
+`results/detector_comparison.json`, `results/detector_timings.parquet` and the
+comparison figure. It measures three repeats per observed star, one worker and
+one BLAS thread, alternating detector order after warm-ups. Calibration and
+extraction jobs must finish before timing begins. Consult those measured
+artifacts; the superseded v1 timings are not timings for BLS v2.
 
-BLS dashboard artifacts were generated with:
-
-```bash
-python run_pipeline.py --stars configs/validation_smoke.txt --mission kepler \
-  --detector bls --max-points 5000 --offline \
-  --null results/bls/null_table.parquet --out results/bls
-```
-
-That run completed in **67.05332142599946 s**, with **14 candidates** and **9 star
-files**. The paired report completed in **335.18357601499883 s** and saved all 72
-injected cases. Its measured summary is:
-
-- Phase-aligned injection recovery: TLS + GP **64/72** (95% CI 0.793–0.951);
-  standard BLS **0/72** (95% CI 0.000–0.050).
-- Held-out false alarms: TLS + GP **7/1,000**; standard BLS **18/1,000**.
-- Median warm end-to-end runtime per star: TLS + GP **4.312 s**; standard BLS
-  **7.732 s**.
-- Paired exact McNemar p-value: **1.0842e-19** for the observed injection grid.
-
-These are conditional results on the recorded quiet-star backgrounds and the fixed
-injection grid. They do not establish universal superiority.
+The report retains all paired outcomes, confidence intervals, input hashes,
+configurations and actual detector/source versions. CSV/PNG exports and full
+preparation plots are available in the dashboard. Pipeline buttons freeze their
+calibration per run and verify its hash. Accuracy is reused only when input
+hashes, configuration and calibration hash all match.
 
 ## GP-seeded paired-period audit
+
 
 ```bash
 python run_case_study.py --star "EPIC 212700926" --mission k2 --author EVEREST \
@@ -150,14 +136,20 @@ periods, planet identity, a co-orbital architecture, masses or dynamical stabili
 It is not evidence that GP improved pair power relative to the historical run,
 whose detected seeds and inputs differed.
 
-## Paired detector comparison and final checks
 
-The completed comparison is written to `results/detector_comparison.md` and JSON,
-with every paired injection in `detector_paired_injections.parquet`. The
-reproduction commands and limitations are in `docs/DETECTOR_COMPARISON.md`.
-The evidence reports BLS outcomes alongside GP outcomes and never infers method
-superiority from raw SDE heights or the historical coarse BLS grid.
+This K2 audit is preserved from the earlier completed run; the BLS calibration
+correction did not rerun or change its model, controls or decision.
 
-Final verification outputs and release commit are recorded in
-`results/handbook_completion.log`. No completion claim should be based on an
-unfinished job status or partial calibration file.
+## Limits
+
+The noise generator uses the TLS-matched three undamped-period SHO terms,
+measurement errors and fitted jitter. The independent dense-state covariance
+regression protects against the earlier invalid RotationTerm mapping. Invalid
+attempts remain archived and never enter the current calibration.
+
+The same two quiet sources supply fitted noise models and injection backgrounds.
+They can contain unknown signals. Distinct simulated streams are conditional
+controls, not thousands of independent observed stars. Candidate confidence is
+one minus empirical FAP, not planet probability. Precision at 10/20 is defined
+by confidence ordering in the validation protocol; the displayed leaderboard
+prioritises vetting tier before FAP and diagnostic SDE.

@@ -1,9 +1,11 @@
-# StarForge
+# Exhaunt
 
-**See how a dip in starlight becomes a candidate signal.** StarForge runs two
+**See how a dip in starlight becomes a candidate signal.** Exhaunt runs two
 exoplanet-search pipelines—standard BLS and TLS 2.x + GP—and shows the original
 measurements, dropped points, cleaning, transit search and validation in graphs.
 Built by team NINFINIX for SW-3.
+
+The Python package and CLI retain the internal name `starforge`.
 
 ## Start the dashboard
 
@@ -81,33 +83,34 @@ binning and chart interaction do not rerun detection or change the ranking.
 Dropped quality/invalid samples and clipped bright outliers use distinct markers.
 Signals with fewer than three observed events stay outside the primary ranking.
 
-## Historical BLS v1 comparison
+## Measured detector comparison
 
-| Measure | TLS + GP | Standard BLS |
+| Measure | TLS + GP | BLS v2 |
 |---|---:|---:|
-| Phase-aligned injected signals at 1% empirical FAP | 64/72 | 0/72 |
-| Known planets recovered in the paired benchmark | 5/5 | 0/5 |
-| Held-out simulated noise alarms | 7/1,000 | 18/1,000 |
-| Median warm end-to-end runtime per star | 4.312 s | 7.732 s |
+| Known-planet periods found before acceptance | 5/5 | 5/5 |
+| Known-planet periods passing the 1% FAP gate | 5/5 | 5/5 |
+| Phase-aligned injected signals passing 1% FAP | 64/72 | 15/72 |
+| Held-out simulated noise alarms | 8/1,000 | 6/1,000 |
+| Eclipsing binaries rejected | 1/2 | 1/2 |
+| Observed quiet-star alarms | 1/2 | 0/2 |
+| Median warm runtime per star | 5.343 s | 15.704 s |
 
-These are historical results from the superseded likelihood/SDE BLS score, not
-measurements of the current residual-scaled SNR branch. BLS found matching
-periods for all five planets before that old false-alarm gate rejected them.
-Recalibration is required before reporting current BLS acceptance or comparing it.
+Each method uses **1,000 calibration and 1,000 separate test streams**, excluding
+all development-pilot IDs. The same 72 injected cases and observed inputs are
+used for both methods. BLS v2 calibrates residual-scaled depth SNR; its former
+0/5 and 0/72 acceptance results belong to the [historical score](docs/ARCHIVE_BLS_V1.md).
 
-Each detector used **1,000 calibration and 1,000 disjoint held-out streams**.
-These measurements concern a fixed injection grid, two quiet-star backgrounds,
-a small observed truth sample and the first 5,000 screened points per source.
-They do not establish universal detector superiority. A saved candidate can be
-found by the search but fail the calibrated recovery threshold; BLS's recorded
-14 candidates are not 14 validated planets.
-
-Confidence means **1 − empirical false-alarm probability**, with uncertainty from
-the finite null sample. It is not the probability that a planet exists. Quiet
-catalogue stars can contain unknown signals. Read the actual counts and
+These measurements concern two quiet backgrounds, a fixed injection grid and a
+small reference sample capped at 5,000 screened measurements per star. They do
+not establish universal detector superiority. Read the counts and uncertainty
 intervals in the dashboard and [comparison protocol](docs/DETECTOR_COMPARISON.md).
-Exact commands and generation records are in [RUNTIME.md](docs/RUNTIME.md).
-Observed-source counts, simulation counts and storage are explained in [DATA.md](docs/DATA.md).
+Matched warm timings are recorded in `results/detector_comparison.json` and
+`results/detector_timings.parquet`; older v1 timings do not describe BLS v2.
+
+Confidence means **1 − empirical false-alarm probability**, not the probability
+that a planet exists. Wide small-sample intervals and unassessed vetting checks
+remain visible. Commands and generation records are in [RUNTIME.md](docs/RUNTIME.md).
+Observed-source counts and storage are explained in [DATA.md](docs/DATA.md).
 
 ## Generate real results
 
