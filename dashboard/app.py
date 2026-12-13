@@ -1,4 +1,4 @@
-"""Readable, artifact-only StarForge dashboard. OWNER: B."""
+"""Readable, artifact-only Exhaunt dashboard. OWNER: B."""
 from __future__ import annotations
 
 import json
@@ -19,7 +19,7 @@ from dashboard import data_access as da  # noqa: E402
 from dashboard import plots, charts  # noqa: E402
 from dashboard.jobs import PipelineJobs  # noqa: E402
 
-st.set_page_config(page_title="StarForge · Signal explorer", layout="wide")
+st.set_page_config(page_title="Exhaunt · Signal explorer", layout="wide")
 
 TIER_LABEL = {"candidate": "Candidate", "warning": "Needs review",
               "likely_fp": "Likely false positive"}
@@ -564,7 +564,7 @@ def page_case_study():
 
 def main():
     st.markdown(f"<style>{(Path(__file__).with_name('style.css')).read_text()}</style>", unsafe_allow_html=True)
-    st.sidebar.markdown("## StarForge")
+    st.sidebar.markdown("## Exhaunt")
     st.sidebar.caption("EXOPLANET SIGNAL EXPLORER")
     runs = da.available_runs()
     selected_run = st.sidebar.selectbox("Saved run", list(runs)) if len(runs) > 1 else next(iter(runs))
@@ -588,7 +588,7 @@ def main():
     st.sidebar.caption("Team NINFINIX · SW-3")
     with st.sidebar.expander("A guide to the terms"):
         st.markdown("**Period:** how often a dip repeats.\n\n**Depth (ppm):** brightness lost, in parts per million.\n\n**Folded view:** repeating events aligned around the centre of a dip.\n\n**SNR:** signal strength relative to noise.\n\n**SDE:** search-peak strength relative to the search background; detector scales differ.\n\n**Confidence:** 1 − empirical false-alarm probability, not a planet probability.\n\n**95% interval:** uncertainty from the finite calibration or validation sample.")
-    st.caption("STARFORGE / SIGNAL EXPLORER")
+    st.caption("EXHAUNT / SIGNAL EXPLORER")
     if da.is_stub():
         st.warning("Showing STUB display fixtures. Their numbers demonstrate the interface and are not measured scientific results.")
     candidates = da.load_candidates()
