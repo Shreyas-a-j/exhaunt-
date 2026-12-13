@@ -1,56 +1,42 @@
-# Five-minute demo
+# Six-minute Exhaunt prototype demo
 
-Use the tested commit/tag recorded in `docs/RUNTIME.md`. Start the dashboard before
-presenting. A real offline run requires a populated cache; `--offline` does not
-provide a fixture-backed loader.
+Use the completed saved results. Start the app before the audience:
 
 ```bash
-source .venv/bin/activate
-streamlit run dashboard/app.py
+python -m streamlit run dashboard/app.py --server.port 8511
 ```
 
-1. **Problem and method:** show `load → clean/protect → search → vet → empirical FAP
-   → rank`. Explain that no ML or LLM makes a scientific decision.
-2. **Quick check:** open a stored candidate and walk through input raw, distinct
-   quality/NaN and flare markers, screened raw plus fitted trend, cleaned flux,
-   and the folded/binned transit. Read the removal counts and a vetting flag.
-3. **Calibration:** show confidence with its interval. State that it is one minus
-   an empirical false-alarm probability, not a planet probability. The null sample
-   must use the detector that actually ran.
-4. **Accuracy:** read `k/n` and the interval from the generated file. Name the
-   planet/EB/quiet sample sizes and detector shown on screen. State the limits of
-   the small sample and the fact that quiet catalogue stars may hide planets.
-5. **Compare detectors:** read the paired recovery counts, held-out false alarms and runtime. State the fixed injection grid and reuse of two quiet-star backgrounds. Read the measured conclusion even if BLS wins or the methods tie.
-6. **Paired case:** show the real profile, the exact common-period reference,
-   calibration/test controls, timing requirement and verdict. Read the reason for
-   an abstention. Do not turn a likelihood ratio or a pair of dips into a claim
-   about planets, co-orbital dynamics, masses or stability.
+Prepare the TLS + GP run, KIC 8191672 (Kepler-5 b), signal near 3.5485 days.
+Use the saved candidate for the walkthrough. Explain what the Run buttons do;
+starting a pipeline or calibration is not necessary during this six-minute demo.
 
-## Reproduce before the audience
+| Time | Screen/action | Main point |
+|---|---|---|
+| 0:00–0:40 | Candidate overview | A brightness dip can have several causes; Exhaunt ranks signals for investigation. |
+| 0:40–1:15 | Saved run information | MAST photometry via Lightkurve, NASA catalogue references; nine Kepler benchmark stars and two separate K2 sources. |
+| 1:15–2:45 | Pipelines, TLS + GP, KIC 8191672 | Walk through input/drop markers, screened flux plus Wotan trend, flattened display, and folded/binned transit. Point to the roughly 3.55-day repeat. |
+| 2:45–3:35 | Two pipeline tabs | BLS uses box-shaped dips and flattened flux. TLS + GP uses transit-shaped templates and models correlated variability in screened raw flux. |
+| 3:35–4:30 | Vetting and FAP | Show measured flags and uncertainty. Confidence is one minus empirical FAP; outputs remain unconfirmed candidates. |
+| 4:30–5:20 | Accuracy and Compare detectors | Both methods pass all five reference periods at 1% FAP. Read injection counts, held-out alarms, runtime and intervals together. |
+| 5:20–6:00 | Folded transit or overview | A reproducible path from observations to inspectable evidence; broader validation and longer curves are the next steps. |
 
-```bash
-python -m starforge.validate.run_validation --offline \
-  --n-planets 5 --n-eb 2 --n-quiet 2 --n-null 2000 --null-mode gp_parametric --max-points 5000 --detector tls_gp --seed 0 --out results
-python run_pipeline.py --stars configs/validation_smoke.txt --mission kepler \
-  --detector tls_gp --max-points 5000 --offline --null results/null_table.parquet --out results
-python run_case_study.py --star "EPIC 212700926" --mission k2 --author EVEREST \
-  --detector tls_gp --max-points 5000 --offline --control-stars configs/case_quiet.txt \
-  --n-null 200 --n-alt 100 --n-jobs 4 --resume --out results
-```
+The current paired comparison has 64/72 phase-aligned injected recoveries for
+TLS + GP and 15/72 for BLS, at the 1% empirical-FAP gate. Held-out simulated alarms
+are 8/1000 and 6/1000. Median warm runtimes are 5.343 s and 15.704 s per star.
+These measurements use at most 5000 screened points per star, a fixed injection
+grid and two repeated quiet backgrounds. They do not establish universal
+superiority, a full-mission runtime or planet confirmation.
 
-The first online download commands are in the README. Do not start an unbounded
-calibration during the talk: use the stored completed controls or a matching
-checkpoint. `--controls results/pair_controls.parquet` validates saved provenance.
+The orange Wotan trend and flattened view are display/vetting products for the
+GP branch; its detector searches screened raw flux. The five known references
+are evaluation examples, not five newly discovered planets. Validation precision
+at 10/20 sorts by confidence; the leaderboard prioritises vetting tier first.
 
-## Backup
+Keep the separate K2 period-difference audit for questions. Its saved verdict is
+`not_supported`; this does not identify the companions or establish orbital
+architecture, masses or stability. Do not turn a pair of dips into confirmation.
 
-- Cache unavailable: show clearly labelled committed display fixtures, without
-  presenting their numbers as measured accuracy.
-- TLS slow/unavailable: use the saved explicit BLS run in `results/bls/` with its matching BLS null table, or change the detector and output directory together. Never reuse GP calibration for BLS.
-- Real results partially missing: show the app's information message; do not mix
-  fixture metrics with real candidates.
-- Case calibration insufficient: show the recorded abstention and its reason.
-- Port busy: `streamlit run dashboard/app.py --server.port 8502`.
-
-Measured outputs, commands and limitations belong in `docs/RUNTIME.md` and the
-ignored run logs. Do not improvise a favourable result.
+If real data are unavailable, the app can show committed display fixtures with
+a visible STUB warning. Their numbers are not measured accuracy. Missing files
+should produce an information message. Read exact commands and the limits in
+`docs/RUNTIME.md` and `docs/DATA.md` rather than improvising favourable results.
